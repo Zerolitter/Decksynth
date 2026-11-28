@@ -1,4 +1,4 @@
-// Plugin tracks (27 Nov): the page, its Knobs and Resample sheets, the window button on the track chip, the picker and
+// Plugin tracks (27 Nov): the page, its Knobs sheet and Record strip, the window button on the track chip, the picker and
 // Settings > Plugins, at 1280 x 718 and 1280 x 800, against the real engine.
 // No VST3 plugin runs in a test, so the plugin host's status (what is loaded, its parameters, its output peaks, a take)
 // is played in from the Electron main process in place of the engine's; everything else is the real engine.
@@ -83,6 +83,7 @@ async function main() {
       }).map(el => (el.getAttribute('aria-label') || el.textContent.trim()).slice(0, 40) + ' ' + JSON.stringify(el.getBoundingClientRect())), [root, H]);
       assert.deepEqual(bad, [], 'targets in ' + root + ' at ' + H);
     };
+    const keyH = [];
     for (const H of [718, 800]) {
       await size(H);
       await fake({ take: null, learning: null, editor: false, live: true });
@@ -93,6 +94,7 @@ async function main() {
       assert.equal(await p.locator('.page-track-window').count(), 1, 'one window button: the Plugin track with a plugin');
       await targets('.pt-page', H); await targets('.page-bar', H);
       const keys = await p.locator('.pt-keys-row .pf-piano').boundingBox(); assert.ok(keys.y + keys.height <= H, 'keys fit at ' + H);
+      keyH.push(Math.round(keys.height)); if (keyH.length === 2) assert.equal(keyH[1], keyH[0], 'the keys keep their size on a taller window');
       await shot('page-' + H);
       // Hold keeps notes down; Hide keys folds the keyboard and Show keys brings it back
       await p.getByRole('button', { name: 'Hold' }).click();
@@ -151,20 +153,24 @@ async function main() {
       await fake({ learning: [1, 6] }); await p.waitForTimeout(300); await shot('knobs-learning-' + H);
       await fake({ learning: null });
       await p.keyboard.press('Escape'); await qs.waitFor({ state: 'detached' });
-      // Resample: modes, recording, review
-      await p.getByRole('button', { name: 'Resample' }).click();
-      const rs = p.getByRole('dialog', { name: 'Resample' }); await rs.waitFor();
-      await targets('.pt-resample', H); await shot('resample-' + H);
+      // Record is a strip under the Output (28 Nov): the keys stay free and playable while a take records
+      const rs = p.getByRole('region', { name: 'Record' }); await rs.waitFor();
+      assert.equal(await p.getByRole('dialog', { name: 'Resample' }).count(), 0, 'no recording window over the keys');
+      await rs.getByRole('radio', { name: 'One note' }).click(); await rs.getByText('Tap length', { exact: true }).waitFor();
+      await targets('.pt-page', H); await shot('record-note-' + H);
+      await rs.getByRole('radio', { name: 'What I play' }).click();
       const wave = n => Array.from({ length: n }, (_, i) => { const e = Math.exp(-((i % 60) / 60) * 3) * (i < 210 ? 1 : Math.max(0, 1 - (i - 210) / 30)); return [-e * .7, e * .75, -e * .6, e * .62]; });
       await fake({ take: { mode: 'play', state: 'recording', seconds: 3.4, peak: .74, wave: wave(130), track: 1 } }); await p.waitForTimeout(300);
-      await shot('resample-recording-' + H);
+      await rs.getByRole('button', { name: 'Stop and keep' }).waitFor();
+      await targets('.pt-page', H);   // every key, knob and Hold is uncovered while recording
+      await shot('record-recording-' + H);
       await fake({ take: { mode: 'play', state: 'done', seconds: 5.9, peak: .75, wave: wave(240), track: 1, span: [0, 5.9], label: 'Massive X A3' } }); await p.waitForTimeout(300);
       await rs.getByText('New Sampler track').waitFor();
       assert.equal(await rs.getByLabel('Name').inputValue(), 'Massive X A3', 'the take is named after the plugin and the key');
-      await targets('.pt-resample', H);
-      b = await rs.boundingBox(); assert.ok(b.y >= 0 && b.y + b.height <= H, 'Resample sheet fits at ' + H);
-      await shot('resample-review-' + H);
-      await rs.getByRole('button', { name: 'Done' }).click(); await rs.waitFor({ state: 'detached' });
+      await p.locator('.pt-wave .pt-take-over').waitFor();
+      await targets('.pt-page', H);
+      await shot('record-review-' + H);
+      await rs.getByRole('button', { name: 'Discard' }).click();
       await fake({ take: null });
       // an empty Plugin track is the picker
       await p.evaluate(() => window.deckApi.send('select', 2)); await p.locator('.pt-picker').waitFor();
