@@ -48,7 +48,7 @@ NOTE_NAMES = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')
 
 
 def note_name(n):
-    return '%s%d' % (NOTE_NAMES[n % 12], n // 12 - 2)    # 60 = C3, as on the Decksynth keys
+    return '%s%d' % (NOTE_NAMES[n % 12], n // 12 - 1)    # 60 = C4, as the keys and the Resample sheet show it
 
 
 def _env_paths(name):
@@ -400,6 +400,13 @@ class PluginHost:
         if self.busy: raise ValueError('Wait until the plugin is done')
         if self.editor: return
         self.editor = True; self._send('editor')
+
+    def front_editor(self):
+        """Bring the plugin's window above Decksynth (it opens behind a full-screen app); opens it when it is closed."""
+        if not self.editor: return self.open_editor()
+        if self.backend != 'juce' or self.proc is None: return
+        try: self.proc.stdin.write(json.dumps(dict(id=0, cmd='editor_front')) + '\n'); self.proc.stdin.flush()
+        except (OSError, ValueError): pass
 
     def close_editor(self):
         if self.editor and self.proc is not None:

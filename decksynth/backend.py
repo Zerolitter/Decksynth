@@ -265,7 +265,7 @@ def parent_watchdog(parent,grace=5.,poll=.5,exit=os._exit):
         time.sleep(grace);exit(0)
     thread=threading.Thread(target=watch,name='parent-watchdog',daemon=True);thread.start();return thread
 def plugin_command(engine,plugins,sample_lib,args):
-    """Settings > Plugins: ['scan'] ['setup'] ['load', path] ['unload'] ['set', index, raw] ['editor'] ['editor_close']
+    """Settings > Plugins: ['scan'] ['setup'] ['load', path] ['unload'] ['set', index, raw] ['editor'] ['editor_close'] ['editor_front']
     ['stop_listen'] ['render', {mode: listen|record, note, velocity, hold, dest: sampler|new|library, track, sampler_id}]."""
     if not isinstance(args,list) or not args:raise ValueError('Invalid plugin command')
     action=args[0]
@@ -278,6 +278,7 @@ def plugin_command(engine,plugins,sample_lib,args):
     elif action=='live':plugins.set_live(bool(args[1]) if len(args)>1 else False)
     elif action=='editor':plugins.open_editor()
     elif action=='editor_close':plugins.close_editor()
+    elif action=='editor_front':plugins.front_editor()
     elif action=='stop_listen':engine.stop_sample_preview()
     elif action=='render':
         o=args[1] if len(args)>1 and isinstance(args[1],dict) else None
@@ -317,7 +318,7 @@ def plugin_command(engine,plugins,sample_lib,args):
 def plugin_track_command(engine,plugins,tracks,sample_lib,args):
     """Plugin tracks: ['choose', track, path] ['activate', track] ['quick', track, slot, index|None, name]
     ['learn', track, slot] ['learn_cancel'] ['resample', track, loop|play|note, {note, velocity, hold}] ['resample_stop']
-    ['take_keep', new|library, start, end, normalize] ['take_discard']. Returns a message for the screen, or None."""
+    ['take_keep', new|library, start, end, normalize, name, favourite] ['take_discard']. Returns a message for the screen, or None."""
     if not isinstance(args,list) or not args:raise ValueError('Invalid plugin track command')
     action,rest=args[0],args[1:]
     if action=='choose':tracks.choose(engine,plugins,*rest[:2])
@@ -327,7 +328,7 @@ def plugin_track_command(engine,plugins,tracks,sample_lib,args):
     elif action=='learn_cancel':tracks.learn=None
     elif action=='resample':tracks.resample(engine,plugins,rest[0],rest[1],rest[2] if len(rest)>2 and isinstance(rest[2],dict) else {})
     elif action=='resample_stop':tracks.stop(engine);plugins.release_notes()
-    elif action=='take_keep':tracks.keep(engine,sample_lib,*rest[:4])
+    elif action=='take_keep':tracks.keep(engine,sample_lib,*rest[:6])
     elif action=='take_discard':tracks.discard(engine);plugins.release_notes()
     else:raise ValueError('Unknown plugin track action')
     return None
@@ -338,6 +339,7 @@ def plugin_take(engine,plugins,sample_lib,take,ctx):
     from pathlib import Path
     if take.get('error'):raise ValueError(take['error'])
     if ctx.get('dest')=='listen':plugins.listen_load(take['path']);return None
+    if ctx.get('favourite'):sample_lib.set_favourite(take['path'])
     sample_lib.scan()
     stem=Path(take['path']).stem;where='the library (Plugins)'
     if ctx['dest']=='sampler':
@@ -480,6 +482,10 @@ def worker(commands,updates):
                         else:raise ValueError('Unknown library folder action')
                     elif cmd=='sample_library_scan':sample_lib.scan()
                     elif cmd=='sample_library_browse':sample_lib.browse(*args)
+                    elif cmd=='sample_library_favourite':sample_lib.set_favourite(*args)
+                    elif cmd=='sample_library_remove':sample_lib.remove(args)
+                    elif cmd=='sample_library_restore':sample_lib.restore()
+                    elif cmd=='sample_library_forget':sample_lib.forget_removed()
                     elif cmd=='sample_library_preview':sample_lib.preview(args)
                     elif cmd=='sample_library_stop':sample_lib.stop_preview();engine.stop_sample_preview()
                     elif cmd=='sample_library_load':

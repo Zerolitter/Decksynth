@@ -128,6 +128,7 @@ private:
             else if (request.command == "live_disable") disableLive (request.id);
             else if (request.command == "editor") openEditor (request.id);
             else if (request.command == "editor_close") closeEditor();
+            else if (request.command == "editor_front") frontEditor (request.id);
             else sendError (request.id, "Unknown plugin command");
         } catch (const std::exception& error) { sendError (request.id, error.what()); }
     }
@@ -291,6 +292,15 @@ private:
         auto* editor = processor.createEditorIfNeeded(); if (editor == nullptr) throw std::runtime_error ("This plugin has no editor window");
         editorWindow = std::make_unique<PluginWindow> (*this, editor); editorRequest = id;
         auto reply = message (id); reply.getDynamicObject()->setProperty ("ok", true); reply.getDynamicObject()->setProperty ("editor", "open"); send (reply);
+    }
+    // Bring to front: Decksynth runs full screen, so an open plugin window can end up behind it.
+    void frontEditor (int id) {
+        if (editorWindow == nullptr) { openEditor (id); return; }
+        editorWindow->setVisible (true); editorWindow->setMinimised (false);
+        // KWin may refuse a plain raise from a background app; a short always-on-top raises it anyway.
+        editorWindow->setAlwaysOnTop (true); editorWindow->toFront (true);
+        juce::Component::SafePointer<juce::Component> window (editorWindow.get());
+        juce::Timer::callAfterDelay (400, [window] { if (window != nullptr) window->setAlwaysOnTop (false); });
     }
     void closeEditor() {
         if (editorWindow == nullptr) return; editorWindow.reset();
