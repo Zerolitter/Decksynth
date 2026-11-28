@@ -129,6 +129,7 @@ private:
             else if (request.command == "editor") openEditor (request.id);
             else if (request.command == "editor_close") closeEditor();
             else if (request.command == "editor_front") frontEditor (request.id);
+            else if (request.command == "program") setProgram (request);
             else sendError (request.id, "Unknown plugin command");
         } catch (const std::exception& error) { sendError (request.id, error.what()); }
     }
@@ -180,6 +181,17 @@ private:
             page.add (item);
         }
         reply.setProperty ("params", page); reply.setProperty ("parameter_count", matched); reply.setProperty ("parameter_offset", offset);
+        // The plugin's own presets (VST3 program list), for the < > buttons on the page
+        const auto programs = instance->getNumPrograms(), current = instance->getCurrentProgram();
+        reply.setProperty ("programs", programs); reply.setProperty ("program", current);
+        reply.setProperty ("program_name", programs > 0 ? instance->getProgramName (current).substring (0, 60) : juce::String());
+    }
+    void setProgram (const Request& request) {
+        auto& processor = needInstance(); const auto* body = request.body.getDynamicObject();
+        const auto count = processor.getNumPrograms(); if (count < 2) throw std::runtime_error ("This plugin has no preset list");
+        const auto index = static_cast<int> (body->getProperty ("index"));
+        processor.setCurrentProgram (((index % count) + count) % count);
+        sendParameters (request.id, juce::var());
     }
     void sendParameters (int id, const juce::var& request) {
         needInstance(); auto reply = message (id); reply.getDynamicObject()->setProperty ("ok", true);
@@ -296,11 +308,9 @@ private:
     // Bring to front: Decksynth runs full screen, so an open plugin window can end up behind it.
     void frontEditor (int id) {
         if (editorWindow == nullptr) { openEditor (id); return; }
-        editorWindow->setVisible (true); editorWindow->setMinimised (false);
-        // KWin may refuse a plain raise from a background app; a short always-on-top raises it anyway.
-        editorWindow->setAlwaysOnTop (true); editorWindow->toFront (true);
-        juce::Component::SafePointer<juce::Component> window (editorWindow.get());
-        juce::Timer::callAfterDelay (400, [window] { if (window != nullptr) window->setAlwaysOnTop (false); });
+        // Only raise it: on Linux JUCE's setAlwaysOnTop recreates the native window, and the plugin's editor inside it
+        // was built again (28 Nov: Front looked like a reload). toFront sends _NET_ACTIVE_WINDOW as a pager, which KWin honours.
+        editorWindow->setVisible (true); editorWindow->setMinimised (false); editorWindow->toFront (true);
     }
     void closeEditor() {
         if (editorWindow == nullptr) return; editorWindow.reset();

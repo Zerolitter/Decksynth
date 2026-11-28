@@ -14,6 +14,7 @@ def answer(**message):
 
 
 answer(id=0, ready=True, version='fake-juce-1.0')
+PRESETS = ['Init', 'Wide Pad', 'Bass']; program = 0
 for line in sys.stdin:
     try:
         request = json.loads(line)
@@ -23,7 +24,10 @@ for line in sys.stdin:
     if command == 'load':
         answer(id=request_id, name='Fake Windows Synth', vendor='Tests', kind='instrument',
                params=[dict(i=0, name='Gain', raw=.5, text='50 %', label='%', kind='value')],
-               parameter_count=3773)
+               parameter_count=3773, programs=len(PRESETS), program=program, program_name=PRESETS[program])
+    elif command == 'program':
+        program = request['index'] % len(PRESETS)
+        answer(id=request_id, params=[], parameter_count=0, programs=len(PRESETS), program=program, program_name=PRESETS[program])
     elif command == 'params':
         answer(id=request_id, params=[dict(i=1, name='Drive', raw=.25, text='Warm', label='', kind='value')],
                parameter_count=1, parameter_offset=request.get('offset', 0))

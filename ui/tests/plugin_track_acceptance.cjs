@@ -49,7 +49,7 @@ async function main() {
       const plugins = () => ({ setup: 'ready', progress: null, version: '0.9.16', native_ready: true, native_version: '1', vst2: 0, scanning: false, scanned: true,
         plugins: [{ path: PATH, name: 'Massive X', windows: true }, { path: '/usr/lib/vst3/Surge XT.vst3', name: 'Surge XT', windows: false },
           { path: VITAL, name: 'Vital', windows: false }, { path: PIGMENTS, name: 'Pigments', windows: true }],
-        loaded: fake.loaded ? { path: PATH, name: 'Massive X', vendor: '', kind: 'instrument', paged: !!fake.paged, editor: fake.editor, live: fake.live, live_fault: fake.fault || null, track: fake.track } : null,
+        loaded: fake.loaded ? { path: PATH, name: 'Massive X', vendor: '', kind: 'instrument', paged: !!fake.paged, editor: fake.editor, live: fake.live, live_fault: fake.fault || null, track: fake.track, programs: 128, program: 4, program_name: 'Deep Chord Pad' } : null,
         busy: null, take: null, error: null, revision: 1 });
       const out = () => Array.from({ length: 19 }, () => { const t = fake.t++, beat = (t % 94) / 94, env = Math.exp(-beat * 3.2) * (.55 + .3 * Math.sin(t / 40));
         return [Math.max(0, env * (.92 + .08 * Math.sin(t))), Math.max(0, env * (.78 + .1 * Math.cos(t * .7)))]; });
@@ -103,9 +103,16 @@ async function main() {
       await targets('.pt-page', H); await shot('keys-hidden-' + H);
       await p.getByRole('button', { name: 'Show keys' }).click(); await p.locator('.pt-keys-row .pf-piano').waitFor();
       await p.getByRole('button', { name: 'Hold' }).click();
-      // Swap shows the picker and Keep the current one goes back (it blanked the window on 28 Nov)
-      await p.getByRole('button', { name: 'Swap plugin' }).click(); await p.locator('.pt-picker').waitFor();
-      await p.getByRole('button', { name: 'Keep the current one' }).click(); await p.locator('.pt-rack').waitFor();
+      // the plugin's own presets: < name >
+      await p.getByRole('group', { name: 'Plugin preset' }).getByText('Deep Chord Pad').waitFor();
+      // Swap lists the plugins in the rack's display (no full panel) and holds it until Cancel (it blanked the window on 28 Nov)
+      await p.getByRole('button', { name: 'Swap plugin' }).click();
+      const sw = p.getByRole('group', { name: 'Swap plugin' }); await sw.waitFor();
+      assert.equal(await p.locator('.pt-picker').count(), 0, 'Swap stays inside the rack');
+      assert.deepEqual(await sw.locator('.pt-swap-row b').allTextContents(), ['Surge XT', 'Vital', 'Pigments']);
+      await p.waitForTimeout(400); assert.equal(await sw.count(), 1, 'the list stays until a plugin is chosen or Cancel');
+      await targets('.pt-page', H); await shot('swap-' + H);
+      await sw.getByRole('button', { name: 'Cancel' }).click(); await p.locator('.pt-display').waitFor();
       assert.deepEqual(errors, [], 'no page error after Swap');
       // the Library: browse and hear takes from here
       await p.getByRole('button', { name: 'Sample library' }).click();

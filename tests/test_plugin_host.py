@@ -299,6 +299,12 @@ class Helper(HelperBase, unittest.TestCase):
                 events.extend(native.poll()); time.sleep(.01)
             search = next(event['plugin_params'] for event in events if event.get('plugin_params', {}).get('parameter_count') == 1)
             self.assertEqual(search['params'][0]['name'], 'Drive')
+            # < and > on the page step through the plugin's own presets, wrapping round
+            self.assertEqual((native.loaded['programs'], native.loaded['program_name']), (3, 'Init'))
+            for step, name in ((-1, 'Bass'), (1, 'Init'), (1, 'Wide Pad')):
+                native.step_program(step); end = time.monotonic() + 3
+                while time.monotonic() < end and native.pending: native.poll(); time.sleep(.01)
+                self.assertEqual(native.status()['loaded']['program_name'], name)
         finally:
             native.close()
             os.environ['DECKSYNTH_PLUGIN_PATH'] = saved

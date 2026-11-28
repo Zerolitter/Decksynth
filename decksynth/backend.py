@@ -265,7 +265,7 @@ def parent_watchdog(parent,grace=5.,poll=.5,exit=os._exit):
         time.sleep(grace);exit(0)
     thread=threading.Thread(target=watch,name='parent-watchdog',daemon=True);thread.start();return thread
 def plugin_command(engine,plugins,sample_lib,args):
-    """Settings > Plugins: ['scan'] ['setup'] ['load', path] ['unload'] ['set', index, raw] ['editor'] ['editor_close'] ['editor_front']
+    """Settings > Plugins: ['scan'] ['setup'] ['load', path] ['unload'] ['set', index, raw] ['editor'] ['editor_close'] ['editor_front'] ['program', -1|1]
     ['stop_listen'] ['render', {mode: listen|record, note, velocity, hold, dest: sampler|new|library, track, sampler_id}]."""
     if not isinstance(args,list) or not args:raise ValueError('Invalid plugin command')
     action=args[0]
@@ -279,6 +279,7 @@ def plugin_command(engine,plugins,sample_lib,args):
     elif action=='editor':plugins.open_editor()
     elif action=='editor_close':plugins.close_editor()
     elif action=='editor_front':plugins.front_editor()
+    elif action=='program':plugins.step_program(args[1] if len(args)>1 else None)
     elif action=='stop_listen':engine.stop_sample_preview()
     elif action=='render':
         o=args[1] if len(args)>1 and isinstance(args[1],dict) else None

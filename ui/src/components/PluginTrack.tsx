@@ -5,7 +5,7 @@
    An empty Plugin track is the plugin picker itself. Resample captures what the plugin plays: the loop, what you
    play, or one note, and you choose where the take goes after it is done. */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AppWindow, ArrowLeftRight, ArrowUpToLine, Circle, Keyboard as KeysIcon, Download, Hand, Library, Music, Plug, RefreshCw, Repeat, SlidersHorizontal, Square, Star, Trash2, X, AudioLines } from 'lucide-react';
+import { AppWindow, ArrowLeftRight, ArrowUpToLine, ChevronLeft, ChevronRight, Circle, Keyboard as KeysIcon, Download, Hand, Library, Music, Plug, RefreshCw, Repeat, SlidersHorizontal, Square, Star, Trash2, X, AudioLines } from 'lucide-react';
 import { deckStore, useDeck } from '../deck-store';
 import { useContextTarget } from './ContextWheel';
 import { useFrame } from '../frame-clock';
@@ -84,9 +84,9 @@ function Output({ name, bpm, live, take, trim, setTrim }: { name: string; bpm: n
     if (peak.current) { const t = dB(Math.max(ring.hold[0], ring.hold[1])); if (peak.current.textContent !== t + ' dB') peak.current.textContent = t + ' dB'; }
   });
   return <section className="pt-out" aria-label={'Output of ' + name}>
-    <header><h2>Output</h2><span>what {name} plays, before this track's FX</span><i /><span>peak <b ref={peak}>−∞ dB</b></span></header>
+    <header><h2>Output</h2><i /><span>peak <b ref={peak}>−∞ dB</b></span></header>
     <div className="pt-out-body">
-      <div className="pt-wave">{!live ? <p className="pt-wave-note">Not playing yet</p> : null}<canvas ref={wave} aria-hidden="true" /><b className="pt-ch l">L</b><b className="pt-ch r">R</b>
+      <div className="pt-wave"><canvas ref={wave} aria-hidden="true" /><b className="pt-ch l">L</b><b className="pt-ch r">R</b>
         {take ? <div className="pt-take-over"><TakeWave take={take} start={trim[0]} end={trim[1]} onTrim={take.state === 'done' ? (s, e) => setTrim([s, e]) : undefined} />
           <span className="pt-take-tag">{take.state === 'done' ? 'Take · ' + ((take.span ? (take.span[1] - take.span[0]) : 0) * (trim[1] - trim[0])).toFixed(1) + ' s · peak ' + dB(take.peak) + ' dB'
             : take.state === 'armed' ? 'Armed' : 'Recording'}</span></div> : null}</div>
@@ -248,9 +248,6 @@ function Recorder({ track, name, bars, send, trim, setTrim }: { track: number; n
   };
   const keep = (dest: 'new' | 'library') => send('plugin_track', ['take_keep', dest, trim[0], trim[1], normalize, takeName, fav]);
   const MODES: [typeof mode, string, typeof Hand][] = [['loop', 'Loop · ' + bars + ' bars', Repeat], ['play', 'What I play', Hand], ['note', 'One note', Music]];
-  const hint = mode === 'loop' ? 'Plays this track\'s loop through ' + name + ' and keeps the tail'
-    : mode === 'play' ? 'Press Record, then play: it starts on your first note and ends 2 s after the sound dies'
-    : 'Tap for the Tap length, or hold Record as long as the note should sound';
   return <section className={'pt-rec ' + state} aria-label="Record">
     {state === 'done' ? <>
       <button type="button" onClick={() => { send('plugin_track', ['take_discard']); setTimeout(start, 0); }}><Repeat size={16} />Again</button>
@@ -279,9 +276,30 @@ function Recorder({ track, name, bars, send, trim, setTrim }: { track: number; n
         <ValueBox label="Note" value={note} min={0} max={127} step={1} coarse={12} fine={1} format={noteName} onChange={n => setNote(Math.round(n))} />
         <ValueBox label="Tap length" value={hold} min={.1} max={30} step={.5} coarse={5} fine={.1} format={n => (Math.round(n * 10) / 10) + ' s'} onChange={n => setHold(Math.round(n * 10) / 10)} />
       </> : null}
-      <span className="pt-rec-hint">{hint}</span>
     </>}
   </section>;
+}
+
+/** Swap (28 Nov): the plugins listed in the rack's display, which holds them until one is chosen or Cancel. */
+const SWAP_ROWS = 4;
+function SwapList({ status, send, track, current, onDone }: { status: PluginStatus | null; send: Send; track: number; current: string; onDone(): void }) {
+  const [page, setPage] = useState(0);
+  useEffect(() => { if (status && !status.scanned && !status.scanning) send('plugin', ['scan']); }, [status?.scanned]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onDone(); };
+    window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, [onDone]);
+  const all = (status?.plugins ?? []).filter(p => p.path !== current), pages = Math.max(1, Math.ceil(all.length / SWAP_ROWS));
+  const shown = all.slice(page * SWAP_ROWS, page * SWAP_ROWS + SWAP_ROWS);
+  return <div className="pt-swap" role="group" aria-label="Swap plugin">
+    <header><b>Swap to</b><i />
+      {pages > 1 ? <><button type="button" aria-label="Previous plugins" disabled={page === 0} onClick={() => setPage(page - 1)}><ChevronLeft size={16} /></button>
+        <button type="button" aria-label="More plugins" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}><ChevronRight size={16} /></button></> : null}
+      <button type="button" onClick={onDone}><X size={16} />Cancel</button></header>
+    {!status?.scanned ? <p>Looking for plugins…</p> : !all.length ? <p>No other VST3 plugin found</p>
+      : shown.map(p => { const blocked = p.windows && !status.native_ready;
+        return <button key={p.path} type="button" className="pt-swap-row" disabled={blocked || !!status.busy} title={p.path}
+          onClick={() => { send('plugin_track', ['choose', track, p.path]); onDone(); }}><Plug size={16} /><b>{p.name}</b>
+          <small>{p.windows ? 'Windows' : 'Linux'}</small></button>; })}
+  </div>;
 }
 
 /** An empty Plugin track: the plugins found, right here (rule 5). */
@@ -334,8 +352,8 @@ export function PluginTrackPage({ track, trackIndex, bpm, bars, send, onMidi, li
     swap: () => setSwap(true) } }));
   const sheet = libOpen ? <SampleLibrarySheet library={library} browse startCategory="Plugins" send={send} onChooseFolder={onChooseFolder}
     onClose={() => { setLibOpen(false); send('sample_library_stop', null); }} /> : null;
-  if (!spec?.path || swap) return <div className="pt-page" style={{ ['--pad-accent' as string]: 'var(--c-plugin)' }}>
-    <Picker status={status} send={send} track={trackIndex} onBack={swap ? () => setSwap(false) : undefined} />
+  if (!spec?.path) return <div className="pt-page" style={{ ['--pad-accent' as string]: 'var(--c-plugin)' }}>
+    <Picker status={status} send={send} track={trackIndex} />
     <Play onMidi={play} base={base} setBase={setBase} hold={hold} setHold={setHold} knobs={null} /></div>;
   const words = status?.busy === 'loading' ? 'Loading…' : !here ? (status?.error ?? 'Not loaded') : effect ? 'An effect: it belongs on the FX page'
     : l?.live_fault ? l.live_fault : live ? 'Playing' : 'Starting…';
@@ -347,7 +365,12 @@ export function PluginTrackPage({ track, trackIndex, bpm, bars, send, onMidi, li
   return <div className="pt-page" style={{ ['--pad-accent' as string]: 'var(--c-plugin)' }}>
     <div className="pt-top">
       <section {...context} className="pt-rack" aria-label="Plugin tools">
+        {swap ? <SwapList status={status} send={send} track={trackIndex} current={spec.path} onDone={() => setSwap(false)} /> : <>
         <div className="pt-display"><b title={spec.path}>{spec.name}</b><span className={live ? 'ok' : l?.live_fault || (!here && status?.error) ? 'bad' : ''}>{live ? '● ' : ''}{words}</span>
+          {here && (l?.programs ?? 0) > 1 ? <div className="pt-preset" role="group" aria-label="Plugin preset">
+            <button type="button" aria-label="Previous preset" disabled={!!status?.busy} onClick={() => send('plugin', ['program', -1])}><ChevronLeft size={18} /></button>
+            <span title={l?.program_name}>{l?.program_name || 'Preset ' + ((l?.program ?? 0) + 1)}</span>
+            <button type="button" aria-label="Next preset" disabled={!!status?.busy} onClick={() => send('plugin', ['program', 1])}><ChevronRight size={18} /></button></div> : null}
           {here && !live && l?.live_fault ? <button type="button" className="pt-again" onClick={() => send('plugin_track', ['activate', trackIndex])}><RefreshCw size={16} />Start again</button> : null}</div>
         <div className="pt-tools">
           <button type="button" className={'pt-tool win' + (editorOpen ? ' on' : '')} aria-pressed={editorOpen} disabled={!here || !!status?.busy}
@@ -360,7 +383,7 @@ export function PluginTrackPage({ track, trackIndex, bpm, bars, send, onMidi, li
             onClick={() => quickOpen ? setQuickOpen(false) : pick(Math.max(0, spec.quick.findIndex(q => !q)))}><SlidersHorizontal size={18} /><span>Knobs</span></button>
           <button type="button" className={'pt-tool lib' + (libOpen ? ' on' : '')} aria-label="Sample library" onClick={() => setLibOpen(!libOpen)}><Library size={18} /><span>Library</span></button>
           <button type="button" className="pt-tool swap" aria-label="Swap plugin" onClick={() => setSwap(true)}><ArrowLeftRight size={18} /><span>Swap</span></button>
-        </div>
+        </div></>}
       </section>
       <Output name={spec.name} bpm={bpm} live={live} take={take} trim={trim} setTrim={setTrim} />
     </div>

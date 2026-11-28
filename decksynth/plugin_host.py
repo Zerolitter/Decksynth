@@ -319,6 +319,18 @@ class PluginHost:
         if query is not None and not isinstance(query, str): raise ValueError('Invalid parameter search')
         self._send('params', dict(path=self.loaded['path']), offset=offset, query=(query or '')[:80])
 
+    def step_program(self, delta):
+        """The plugin's own presets (its VST3 program list): one back or on, wrapping round."""
+        if not self.loaded: raise ValueError('Load a plugin first')
+        if self.backend != 'juce' or (self.loaded.get('programs') or 0) < 2: raise ValueError('This plugin has no preset list')
+        if delta not in (-1, 1): raise ValueError('Invalid preset step')
+        self._send('program', dict(path=self.loaded['path']), index=int(self.loaded.get('program') or 0) + delta)
+
+    def _programs(self, msg):
+        if self.loaded and isinstance(msg.get('programs'), int):
+            self.loaded.update(programs=msg['programs'], program=int(msg.get('program') or 0), program_name=str(msg.get('program_name') or '')[:60])
+            self.revision += 1
+
     def set_live(self, enabled):
         if not self.loaded: raise ValueError('Load a plugin first')
         if enabled and self.loaded.get('kind')!='instrument': raise ValueError('Live mode is for instrument plugins')
@@ -506,14 +518,15 @@ class PluginHost:
                 self.loaded = dict(path=ctx['path'], name=msg.get('name') or ctx['name'], vendor=msg.get('vendor', ''),
                                    kind=msg.get('kind', 'effect'), paged=self.backend == 'juce', track=ctx.get('track'),
                                    auto_live=ctx.get('track') is not None)
+                self._programs(msg)
                 out.append(self._parameter_event(ctx['path'], msg))
                 out.append(dict(message='%s is ready (%s)' % (self.loaded['name'], 'instrument' if self.loaded['kind'] == 'instrument' else 'effect')))
             elif cmd == 'set':
                 if err: out.append(dict(error='Plugin: ' + str(err)))
                 else: out.append(dict(plugin_param=dict(i=msg['i'], raw=msg['raw'], text=msg.get('text', ''))))
-            elif cmd == 'params':
+            elif cmd in ('params', 'program'):
                 if err: out.append(dict(error='Plugin: ' + str(err)))
-                else: out.append(self._parameter_event(ctx['path'], msg))
+                else: self._programs(msg); out.append(self._parameter_event(ctx['path'], msg))
             elif cmd in ('live_enable', 'live_disable'):
                 if err:
                     # set_live() updates optimistically so the audio loop can start on the
@@ -531,7 +544,7 @@ class PluginHost:
             elif cmd == 'editor':
                 self.editor = False; self.revision += 1
                 if err: out.append(dict(error='Plugin window: ' + friendly(str(err), list(self.log))))
-                elif self.loaded: out.append(dict(plugin_params=dict(path=self.loaded['path'], params=msg.get('params', []))))
+                elif self.loaded: self._programs(msg); out.append(dict(plugin_params=dict(path=self.loaded['path'], params=msg.get('params', []))))
                 self._remember()
             elif cmd == 'render':
                 self.busy = None; self.revision += 1

@@ -197,7 +197,7 @@ export type PluginParam={i:number;name:string;raw:number;text:string;label:strin
 export type PluginStatus={setup:'missing'|'installing'|'ready';progress:number|null;version:string|null;
   native_ready?:boolean;native_version?:string|null;
   plugins:{path:string;name:string;windows:boolean}[];vst2:number;scanning:boolean;scanned:boolean;
-  loaded:{path:string;name:string;vendor:string;kind:'instrument'|'effect';paged?:boolean;editor:boolean;live:boolean;live_fault:string|null;track?:number|null}|null;
+  loaded:{path:string;name:string;vendor:string;kind:'instrument'|'effect';paged?:boolean;editor:boolean;live:boolean;live_fault:string|null;track?:number|null;programs?:number;program?:number;program_name?:string}|null;
   busy:'loading'|'listen'|'record'|null;take:{name:string;seconds:number;where:string;clipped:boolean}|null;error:string|null;revision:number};
 export type BridgeMessage = Partial<DeckUpdate> & { error?: string; message?: string; bridge?: string;
   midi_file?: { path: string; channels: { channel: number; notes: number; low: number; high: number }[] } };
