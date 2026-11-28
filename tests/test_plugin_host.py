@@ -133,6 +133,12 @@ class LiveTransport(unittest.TestCase):
         self.host.send_live([])
         self.assertEqual(self.packet(), (1, 256, []))
 
+    def test_release_notes_sends_all_notes_off_with_the_next_block(self):
+        self.host.send_live([]); self.packet()
+        self.host.release_notes()
+        self.host.send_live([(5, b'\x90\x40\x64')])
+        self.assertEqual(self.packet(), (1, 256, [(0, b'\xb0\x7b\x00'), (5, b'\x90\x40\x64')]))
+
     def test_a_renderer_warming_up_skips_blocks_instead_of_failing(self):
         import time
         self.host.live_warm_until = time.monotonic() + 60

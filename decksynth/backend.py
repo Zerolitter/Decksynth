@@ -326,9 +326,9 @@ def plugin_track_command(engine,plugins,tracks,sample_lib,args):
     elif action=='learn':tracks.start_learn(engine,plugins,*rest[:2])
     elif action=='learn_cancel':tracks.learn=None
     elif action=='resample':tracks.resample(engine,plugins,rest[0],rest[1],rest[2] if len(rest)>2 and isinstance(rest[2],dict) else {})
-    elif action=='resample_stop':tracks.stop(engine)
+    elif action=='resample_stop':tracks.stop(engine);plugins.release_notes()
     elif action=='take_keep':tracks.keep(engine,sample_lib,*rest[:4])
-    elif action=='take_discard':tracks.discard(engine)
+    elif action=='take_discard':tracks.discard(engine);plugins.release_notes()
     else:raise ValueError('Unknown plugin track action')
     return None
 
@@ -554,7 +554,7 @@ def worker(commands,updates):
                         else:engine.playing=True
                     elif cmd=='play_from':engine.play_from(args)
                     elif cmd=='stop':engine.stop(); audio and audio.clear()
-                    elif cmd=='panic':engine.panic(); audio and audio.clear()
+                    elif cmd=='panic':engine.panic(); plugins.release_notes(); audio and audio.clear()
                     elif cmd=='record':engine.record_button()
                     elif cmd=='record_options':engine.set_record_options(*args)
                     elif cmd=='preset_options':engine.set_preset_options(*args)

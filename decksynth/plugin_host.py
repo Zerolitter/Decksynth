@@ -322,6 +322,11 @@ class PluginHost:
         self.live_reset = bool(enabled)
         self._send('live_enable' if enabled else 'live_disable', rate=self.rate)
 
+    def release_notes(self):
+        """Panic, or a take that ended: the next live block starts with All Notes Off, so a note the plugin kept holding
+        (a preset swap in its own window can swallow a key release) lets go."""
+        if self.loaded and self.loaded.get('live'): self.live_reset = True
+
     def send_live(self, events, frames=256):
         """Called by the audio loop after each block: send that block's MIDI to the helper. Never waits."""
         if not self.loaded or not self.loaded.get('live') or self.live_socket is None: return
