@@ -229,7 +229,7 @@ class Finding(unittest.TestCase):
         self.assertEqual(scan([str(self.dir / 'nope')], [str(self.dir / 'none')]), ([], 0))
 
     def test_names_and_messages(self):
-        self.assertEqual((note_name(60), note_name(61), note_name(36)), ('C3', 'C#3', 'C1'))
+        self.assertEqual((note_name(60), note_name(61), note_name(36)), ('C4', 'C#4', 'C2'))
         self.assertIn('yabridge is not installed', friendly('x', ["[error] Could not find 'libyabridge-vst3.so'"], 'Massive'))
         self.assertIn('not a Linux VST3', friendly('Unable to scan plugin /x: unsupported plugin format', [], 'X'))
 
@@ -487,7 +487,7 @@ class Backend(HelperBase, unittest.TestCase):
         ev, note = self.take(dict(mode='record', note=57, velocity=90, hold=.3, dest='new'))
         self.assertEqual(len(self.e.project.tracks), tracks + 1)
         t = self.e.project.tracks[-1]
-        self.assertEqual(t['device'], 'sampler'); self.assertEqual(t['name'], 'Fake Synth A2')
+        self.assertEqual(t['device'], 'sampler'); self.assertEqual(t['name'], 'Fake Synth A3')
         self.assertIsNotNone(t['sampler']['source'])
         self.assertTrue(Path(ev['take']['path']).is_file()); self.assertEqual(Path(ev['take']['path']).parent.name, 'Plugins')
         self.assertIn('new Sampler', note)
@@ -500,10 +500,10 @@ class Backend(HelperBase, unittest.TestCase):
         self.load('Fake synth')
         self.take(dict(mode='record', note=60, hold=.2, dest='sampler', track=1, sampler_id=sid))
         spec = self.e.project.tracks[1]['sampler']
-        self.assertEqual(spec['name'], 'Fake Synth C3')
+        self.assertEqual(spec['name'], 'Fake Synth C4')
         self.load('Fake gain')
         ev, note = self.take(dict(mode='record', dest='sampler', track=1, sampler_id=sid))
-        self.assertEqual(self.e.project.tracks[1]['sampler']['name'], 'Fake Gain - Fake Synth C3')
+        self.assertEqual(self.e.project.tracks[1]['sampler']['name'], 'Fake Gain - Fake Synth C4')
 
     def test_listen_plays_without_saving(self):
         self.load('Fake synth')

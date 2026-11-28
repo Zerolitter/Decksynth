@@ -188,7 +188,7 @@ export type DeckUpdate = {
 export type PluginSpec={version:1;path:string;name:string;vendor:string;quick:({i:number;name:string}|null)[]};
 /** A Resample take (decksynth/plugin_track.py Capture): wave points are [min L, max L, min R, max R]. */
 export type PluginTake={mode:'loop'|'play'|'note';state:'armed'|'recording'|'done'|'empty';seconds:number;peak:number;
-  wave:[number,number,number,number][];track:number;span?:[number,number]};
+  wave:[number,number,number,number][];track:number;span?:[number,number];label?:string};
 /** Plugin tracks: peaks of the plugin's live output since the last packet ([L, R] per 256 frames), the quick knobs'
  *  values ([raw, text] per slot), the take, which slot is learning, and whether a kept take is being saved. */
 export type PluginTrackStatus={out:[number,number][];quick:([number,string]|null)[]|null;take:PluginTake|null;

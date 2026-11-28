@@ -202,6 +202,7 @@
 .smp-library .lib-count{margin-left:auto;color:var(--soft);font-size:12px}
 .smp-library .lib-icon,.smp-library .smp-done{width:44px;height:44px;display:grid;place-items:center;border-radius:8px;background:var(--ui-surface-hi);border:1px solid var(--ui-line);color:var(--ui-text-1)}
 .smp-library .preset-cats button small{margin-left:6px;font-size:10.5px;color:var(--ui-text-3)}
+.smp-library .preset-cats button{min-height:44px}
 .smp-library .lib-grid{grid-template-columns:repeat(4,minmax(0,1fr));min-height:96px;max-height:252px;overflow:auto;align-content:start}
 .smp-library .lib-card{position:relative;padding:0;flex-direction:row;align-items:stretch;min-height:76px;border:1px solid var(--ui-line);background:var(--ui-surface-hi)}
 .smp-library .lib-load{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:8px 10px;background:none;border:0;color:inherit;text-align:left}
@@ -224,7 +225,7 @@
 .smp-library .lib-folders b{width:70px;color:var(--ui-text-1)}
 .smp-library .lib-folders button{min-height:44px;display:inline-flex;align-items:center;gap:6px;padding:0 10px;border-radius:8px;background:var(--ui-surface-hi);border:1px solid var(--ui-line);color:var(--ui-text-1)}
 .smp-library .lib-folder{display:inline-flex;align-items:center;gap:4px;padding:2px 2px 2px 10px;border-radius:16px;background:var(--ui-surface-hi);border:1px solid var(--ui-line)}
-.smp-library .lib-folder button{min-height:40px;width:40px;padding:0;justify-content:center;border:0;background:none}
+.smp-library .lib-folder button{min-height:44px;width:44px;padding:0;justify-content:center;border:0;background:none}
 .smp-library .lib-error{color:#e78d88;margin:0}
 
 /* Round 2: the waveform is a filled outline (smooth), in the pad's colour. */
@@ -590,3 +591,19 @@
 .smp-sheet .smp-recipe:hover{background:color-mix(in srgb,var(--tool) 22%,var(--ui-surface))}
 .smp-sheet .smp-recipe b{font-size:13px;color:var(--tool)}
 .smp-sheet .smp-recipe span{font-size:10.5px;font-weight:600;line-height:1.2;color:var(--ui-text-2);white-space:normal}
+/* library tidy (28 Nov): order, Undo after Remove, Close after picking, and a star and bin on each card */
+.smp-library .lib-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.smp-library .lib-tools>i{flex:1}
+.smp-library .lib-sort button{min-height:44px}
+.smp-library .lib-removed{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ui-text-2)}
+.smp-library .lib-removed button,.smp-library .lib-close-after{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border-radius:8px;
+  border:1px solid var(--ui-line);background:var(--ui-surface-hi);color:var(--ui-text-1);font-weight:700;font-size:12.5px}
+.smp-library .lib-close-after.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 22%,var(--ui-surface-hi));color:var(--ui-text-hi)}
+.smp-library .lib-card{min-height:88px}
+.smp-library .lib-marks{flex:none;width:44px;display:flex;flex-direction:column;border-left:1px solid var(--ui-line)}
+.smp-library .lib-marks button{flex:1;min-height:44px;display:grid;place-items:center;background:none;border:0;color:var(--ui-text-3)}
+.smp-library .lib-marks button+button{border-top:1px solid var(--ui-line)}
+.smp-library .lib-star[aria-pressed=true]{color:var(--ui-warn)}
+.smp-library .lib-star[aria-pressed=true] svg{fill:var(--ui-warn)}
+.smp-library .lib-remove:hover{color:var(--ui-rec)}
+.smp-library .lib-card:not(:has(.lib-play)) .lib-marks{border-radius:0 10px 10px 0}

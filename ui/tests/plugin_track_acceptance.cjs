@@ -19,7 +19,13 @@ from decksynth.core import Engine
 e = Engine(48000); e.set_device(1, 'plugin'); e.set_device(2, 'plugin')
 p = e.project.tracks[1]['plugin']; p.update(path=${JSON.stringify(PATH)}, name='Massive X')
 for i, n in [(0, 'Cutoff'), (1, 'Resonance'), (2, 'Drive'), (3, 'Macro 1'), (4, 'Attack'), (5, 'Release')]: p['quick'][i] = dict(i=10 + i, name=n)
-e.project.save(sys.argv[1])`, file], { env: { ...process.env, DECKSYNTH_NO_AUTOSAVE: '1' } });
+e.project.save(sys.argv[1])
+import wave, math, os
+for folder, name in [('Library/Plugins', 'Massive X C4'), ('Library/Plugins', 'Massive X loop'), ('Recordings', 'Recording 28 Nov 20-10')]:
+    d = os.path.join(os.path.dirname(sys.argv[1]), 'Samples', folder); os.makedirs(d, exist_ok=True)
+    with wave.open(os.path.join(d, name + '.wav'), 'wb') as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000)
+        w.writeframes(b''.join(int(9000 * math.sin(i / 20) * (1 - i / 24000)).to_bytes(2, 'little', signed=True) for i in range(24000)))`, file], { env: { ...process.env, DECKSYNTH_NO_AUTOSAVE: '1' } });
   return file;
 }
 
@@ -28,7 +34,7 @@ async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-track-')), file = project(tmp);
   const app = await _electron.launch({ executablePath: path.join(ROOT, 'node_modules/electron/dist/electron'),
     args: ['--no-sandbox', '--user-data-dir=' + tmp + '/electron', 'electron/playwright-main.cjs'], cwd: ROOT,
-    env: { ...process.env, DECKSYNTH_UI_PREVIEW: '0', DECKSYNTH_WINDOWED: '1', DECKSYNTH_NO_AUTOSAVE: '1', DECKSYNTH_DATA_DIR: tmp, SDL_AUDIODRIVER: 'dummy' }, timeout: 30000 });
+    env: { ...process.env, DECKSYNTH_UI_PREVIEW: '0', DECKSYNTH_WINDOWED: '1', DECKSYNTH_NO_AUTOSAVE: '1', DECKSYNTH_DATA_DIR: tmp, XDG_DATA_HOME: tmp + '/share', SDL_AUDIODRIVER: 'dummy' }, timeout: 30000 });
   const p = await app.firstWindow(); p.setDefaultTimeout(8000);
   const errors = []; p.on('pageerror', e => errors.push(e.message));
   try {
@@ -43,7 +49,7 @@ async function main() {
       const plugins = () => ({ setup: 'ready', progress: null, version: '0.9.16', native_ready: true, native_version: '1', vst2: 0, scanning: false, scanned: true,
         plugins: [{ path: PATH, name: 'Massive X', windows: true }, { path: '/usr/lib/vst3/Surge XT.vst3', name: 'Surge XT', windows: false },
           { path: VITAL, name: 'Vital', windows: false }, { path: PIGMENTS, name: 'Pigments', windows: true }],
-        loaded: fake.loaded ? { path: PATH, name: 'Massive X', vendor: '', kind: 'instrument', paged: false, editor: fake.editor, live: fake.live, live_fault: fake.fault || null, track: fake.track } : null,
+        loaded: fake.loaded ? { path: PATH, name: 'Massive X', vendor: '', kind: 'instrument', paged: !!fake.paged, editor: fake.editor, live: fake.live, live_fault: fake.fault || null, track: fake.track } : null,
         busy: null, take: null, error: null, revision: 1 });
       const out = () => Array.from({ length: 19 }, () => { const t = fake.t++, beat = (t % 94) / 94, env = Math.exp(-beat * 3.2) * (.55 + .3 * Math.sin(t / 40));
         return [Math.max(0, env * (.92 + .08 * Math.sin(t))), Math.max(0, env * (.78 + .1 * Math.cos(t * .7)))]; });
@@ -81,12 +87,40 @@ async function main() {
       await size(H);
       await fake({ take: null, learning: null, editor: false, live: true });
       await p.getByRole('tab', { name: 'Sound', exact: true }).click();
-      await p.locator('.pt-page .pt-rack').waitFor();
-      assert.equal(await p.locator('.pt-display b').textContent(), 'Massive X');
+      await p.locator('.pt-page .pt-rail').waitFor();
+      assert.equal(await p.locator('.pt-name').textContent(), 'Massive X');
+      assert.equal(await p.getByRole('button', { name: /^Choose$/ }).count(), 0, 'no second Choose: Knobs opens the sheet');
       assert.equal(await p.locator('.page-track-window').count(), 1, 'one window button: the Plugin track with a plugin');
       await targets('.pt-page', H); await targets('.page-bar', H);
-      const keys = await p.locator('.pt-keys-card .pf-piano').boundingBox(); assert.ok(keys.y + keys.height <= H, 'keys fit at ' + H);
+      const keys = await p.locator('.pt-keys-row .pf-piano').boundingBox(); assert.ok(keys.y + keys.height <= H, 'keys fit at ' + H);
       await shot('page-' + H);
+      // Hold keeps notes down; Hide keys folds the keyboard and Show keys brings it back
+      await p.getByRole('button', { name: 'Hold' }).click();
+      assert.equal(await p.getByRole('button', { name: 'Hold' }).getAttribute('aria-pressed'), 'true');
+      await p.getByRole('button', { name: 'Hide keys' }).click(); await p.locator('.pt-keys-row').waitFor({ state: 'detached' });
+      await targets('.pt-page', H); await shot('keys-hidden-' + H);
+      await p.getByRole('button', { name: 'Show keys' }).click(); await p.locator('.pt-keys-row .pf-piano').waitFor();
+      await p.getByRole('button', { name: 'Hold' }).click();
+      // Swap shows the picker and Keep the current one goes back (it blanked the window on 28 Nov)
+      await p.getByRole('button', { name: 'Swap plugin' }).click(); await p.locator('.pt-picker').waitFor();
+      await p.getByRole('button', { name: 'Keep the current one' }).click(); await p.locator('.pt-rail').waitFor();
+      assert.deepEqual(errors, [], 'no page error after Swap');
+      // the Library: browse and hear takes from here
+      await p.getByRole('button', { name: 'Sample library' }).click();
+      const lib = p.getByRole('dialog', { name: 'Sample library' }); await lib.waitFor();
+      await lib.getByRole('button', { name: 'Hear Massive X C4' }).waitFor();
+      await targets('.smp-library', H); await shot('library-' + H);
+      if (H === 718) {   // star a take, sort favourites first, remove one and bring it back (a real round trip)
+        await lib.getByRole('button', { name: 'Star Massive X loop' }).click(); await lib.getByRole('button', { name: 'Unstar Massive X loop' }).waitFor();
+        await lib.getByRole('radio', { name: 'Favourites' }).click();
+        await p.waitForFunction(() => document.querySelector('.lib-card strong')?.textContent === 'Massive X loop');
+        await lib.getByRole('button', { name: 'Remove Massive X C4' }).click(); await lib.getByRole('button', { name: 'Undo' }).waitFor();
+        assert.equal(await lib.getByRole('button', { name: 'Hear Massive X C4' }).count(), 0);
+        await shot('library-removed-718');
+        await lib.getByRole('button', { name: 'Undo' }).click(); await lib.getByRole('button', { name: 'Hear Massive X C4' }).waitFor();
+        await lib.getByRole('button', { name: 'Unstar Massive X loop' }).click(); await lib.getByRole('radio', { name: 'Newest' }).click();
+      }
+      await lib.getByRole('button', { name: 'Close sample library' }).click(); await lib.waitFor({ state: 'detached' });
       // live audio that fell behind: the page says so and offers Start again (it also restarts by itself)
       await fake({ live: false, fault: 'Live renderer fell behind' });
       await p.getByRole('button', { name: 'Start again' }).waitFor();
@@ -94,8 +128,13 @@ async function main() {
       await fake({ live: true, fault: null }); await p.getByRole('button', { name: 'Start again' }).waitFor({ state: 'detached' });
       // the plugin window from the chip
       await fake({ editor: true }); await p.waitForTimeout(250);
-      assert.equal(await p.locator('.page-track-window').getAttribute('aria-pressed'), 'true');
-      await fake({ editor: false });
+      assert.equal(await p.locator('.page-track-window').first().getAttribute('aria-pressed'), 'true');
+      assert.ok(await p.getByRole('button', { name: 'Bring Massive X window to the front' }).isDisabled(), 'Front needs the VST3 helper');
+      await fake({ paged: true }); await p.waitForTimeout(250);
+      assert.equal(await p.locator('.page-track-window').count(), 2, 'open: the chip also offers Bring to front');
+      assert.ok(await p.locator('.pt-rail').getByRole('button', { name: 'Bring Massive X window to the front' }).isEnabled());
+      await targets('.pt-page', H); await targets('.page-bar', H); await shot('window-open-' + H);
+      await fake({ editor: false, paged: false });
       // Knobs: choose knob 7, then Learn
       await p.getByRole('button', { name: 'Choose quick knob 7' }).click();
       const qs = p.getByRole('dialog', { name: 'Choose quick knobs' }); await qs.waitFor();
@@ -119,8 +158,9 @@ async function main() {
       const wave = n => Array.from({ length: n }, (_, i) => { const e = Math.exp(-((i % 60) / 60) * 3) * (i < 210 ? 1 : Math.max(0, 1 - (i - 210) / 30)); return [-e * .7, e * .75, -e * .6, e * .62]; });
       await fake({ take: { mode: 'play', state: 'recording', seconds: 3.4, peak: .74, wave: wave(130), track: 1 } }); await p.waitForTimeout(300);
       await shot('resample-recording-' + H);
-      await fake({ take: { mode: 'play', state: 'done', seconds: 5.9, peak: .75, wave: wave(240), track: 1, span: [0, 5.9] } }); await p.waitForTimeout(300);
+      await fake({ take: { mode: 'play', state: 'done', seconds: 5.9, peak: .75, wave: wave(240), track: 1, span: [0, 5.9], label: 'Massive X A3' } }); await p.waitForTimeout(300);
       await rs.getByText('New Sampler track').waitFor();
+      assert.equal(await rs.getByLabel('Name').inputValue(), 'Massive X A3', 'the take is named after the plugin and the key');
       await targets('.pt-resample', H);
       b = await rs.boundingBox(); assert.ok(b.y >= 0 && b.y + b.height <= H, 'Resample sheet fits at ' + H);
       await shot('resample-review-' + H);
@@ -129,7 +169,7 @@ async function main() {
       // an empty Plugin track is the picker
       await p.evaluate(() => window.deckApi.send('select', 2)); await p.locator('.pt-picker').waitFor();
       await targets('.pt-page', H); await shot('picker-' + H);
-      await p.evaluate(() => window.deckApi.send('select', 1)); await p.locator('.pt-rack').waitFor();
+      await p.evaluate(() => window.deckApi.send('select', 1)); await p.locator('.pt-rail').waitFor();
     }
     // Settings > Plugins: only setup, what was found (and where it plays), and the folders
     await size(718);

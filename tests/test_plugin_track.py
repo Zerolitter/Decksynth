@@ -195,6 +195,29 @@ class Resample(unittest.TestCase):
         for _ in range(40): pt.audio(e, block(.2), [])
         self.assertIn(b'\x80\x30\x00', [m for _, m in e.drain_live_midi(e.absolute_frame, 1 << 20)])
 
+    def test_a_take_is_named_after_the_key_and_kept_with_the_name_and_star_chosen(self):
+        # 28 Nov: the take goes to the library under the name Sir gives it (the preset and key), and can be a favourite.
+        from decksynth.sample_library import SampleLibrary
+        e = plugin_engine(); pt = PluginTracks(R); host = FakeHost(); e.plugin_track = 0
+        pt.resample(e, host, 0, 'play', {})
+        pt.audio(e, block(.4), [(0, b'\x90\x39\x64')])
+        for _ in range(10): pt.audio(e, block(.4), [])
+        pt.audio(e, block(0.), [(0, b'\x80\x39\x00')])
+        for _ in range(int(3 * R / 256)): pt.audio(e, block(0.), [])
+        take = pt.status(e, host)['take']
+        self.assertEqual((take['state'], take['label']), ('done', 'Massive A3'))
+        with tempfile.TemporaryDirectory() as d:
+            lib = SampleLibrary(Path(d) / 'data', R, default_root=Path(d) / 'Samples')
+            with self.assertRaises(ValueError): pt.keep(e, lib, 'library', 0., 1., False, 'x' * 81)
+            pt.keep(e, lib, 'library', 0., 1., False, 'Chordz C3', True)
+            self.assertEqual(pt.writer_ctx['label'], 'Chordz C3')
+            self.assertTrue(pt.writer_ctx['favourite'])
+            for _ in range(200):
+                if pt.writer.done(): break
+                time.sleep(.05)
+            self.assertTrue((Path(d) / 'Samples' / 'Library' / 'Plugins' / 'Chordz C3.wav').exists())
+            lib.close()
+
 
 if __name__ == '__main__':
     unittest.main()

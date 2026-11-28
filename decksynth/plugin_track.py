@@ -63,6 +63,7 @@ class Capture:
         self.state = 'armed' if mode == 'play' else 'recording'
         self.left = []; self.right = []; self.peaks = []; self.frames = 0
         self.held = set(); self.quiet = 0; self.body_done = mode == 'play'
+        self.first = None                     # the first note played into a 'play' take: its key names the take
         self.limit = int(MAX_SECONDS * rate)
         self.peak = 0.
         # The growing waveform for the screen: one point per ~40 ms, built as blocks arrive (never recomputed).
@@ -75,6 +76,7 @@ class Capture:
             status = msg[0] & 0xF0
             if status == 0x90 and msg[2] > 0:
                 self.held.add(msg[1])
+                if self.first is None: self.first = msg[1]
                 if self.state == 'armed': self.state = 'recording'
             elif status == 0x80 or (status == 0x90 and msg[2] == 0): self.held.discard(msg[1])
             elif status == 0xB0 and msg[1] == 123: self.held.clear()
@@ -230,7 +232,7 @@ class PluginTracks:
         self.values = {}                      # parameter index -> (raw, text, name), from the helper's replies
         self.learn = None                     # (track, slot, {index: raw} before the window opened)
         self.out = []                         # [peak L, peak R] per live block since the last status
-        self.capture = None; self.capture_track = None; self.capture_label = ''
+        self.capture = None; self.capture_track = None; self.capture_label = ''; self.capture_name = ''
         self.writer = None; self.writer_ctx = None
         self.loop_stopped = False; self.note_off_at = None; self.note = None
         self.tried = set()                    # plugin paths auto-loaded once (a failing one is not retried)
@@ -394,7 +396,7 @@ class PluginTracks:
             self.capture_label = '%s %s' % (name, note_name(note))
             self.note = note; engine.voice_on(track, note, vel, ('resample',))
         elif mode == 'play':
-            self.capture = Capture('play', self.rate); self.capture_label = '%s take' % name
+            self.capture = Capture('play', self.rate); self.capture_label = '%s take' % name; self.capture_name = name
         else: raise ValueError('Choose what to resample')
         self.capture_track = track
 
@@ -409,7 +411,7 @@ class PluginTracks:
     def discard(self, engine):
         self.stop(engine); self.capture = None
 
-    def keep(self, engine, sample_lib, dest, start, end, normalize):
+    def keep(self, engine, sample_lib, dest, start, end, normalize, name=None, favourite=False):
         c = self.capture
         if c is None or c.state != 'done': raise ValueError('There is no take to keep')
         if dest not in ('new', 'library'): raise ValueError('Choose where the take goes')
@@ -421,11 +423,21 @@ class PluginTracks:
         for v in (start, end):
             if type(v) not in (int, float) or not 0. <= v <= 1.: raise ValueError('Start and End are 0 to 1')
         if end <= start: raise ValueError('End must come after Start')
+        if name is not None and (not isinstance(name, str) or len(name) > 80): raise ValueError('A name is up to 80 letters')
+        label = (name or '').strip() or self.label()                 # Sir names it on the review step (the plugin's preset)
         a = first + int((last - first) * start); b = first + int((last - first) * end)
-        path = sample_lib.target('Plugins', self.capture_label)
+        path = sample_lib.target('Plugins', label)
         self.writer = TakeWriter(c, path, a, b, bool(normalize))
-        self.writer_ctx = dict(mode='record', dest=dest, track=None, sampler_id=None, label=self.capture_label)
+        self.writer_ctx = dict(mode='record', dest=dest, track=None, sampler_id=None, label=label, favourite=bool(favourite))
         self.capture = None
+
+    def label(self):
+        """The take's name until Sir types one: the plugin and the key ('Massive X C3'), or 'loop'."""
+        c = self.capture
+        if c is not None and c.mode == 'play' and c.first is not None:
+            from .plugin_host import note_name
+            return '%s %s' % (self.capture_name, note_name(c.first))
+        return self.capture_label
 
     # -- the screen -------------------------------------------------------------------------------
     def status(self, engine, plugins):
@@ -440,7 +452,7 @@ class PluginTracks:
                          for q in spec['quick']]
         take = None
         if c is not None:
-            take = dict(c.status(), track=self.capture_track)
+            take = dict(c.status(), track=self.capture_track, label=self.label())
             if c.state == 'done':
                 first, last = c.span(); take['span'] = [round(first / self.rate, 3), round(last / self.rate, 3)]
         return dict(out=[[round(a, 4), round(b, 4)] for a, b in out], quick=quick, take=take,

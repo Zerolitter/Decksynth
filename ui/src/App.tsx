@@ -686,7 +686,8 @@ function App() {
         onPlayOnKeys={isPreview?undefined:pad=>setKeysSheet({track:selected,pad})}
         record={snapshot?.sampler_record} send={(cmd,args)=>command(cmd,args)}/>
       :page==='SOUND'&&track.device==='plugin'?<PluginTrackPage key={selected} track={track} trackIndex={selected} bpm={project.bpm} bars={project.bars}
-        send={command} onMidi={(s,a,b)=>command('midi',[s,a,b])}/>
+        send={command} onMidi={(s,a,b)=>command('midi',[s,a,b])}
+        library={snapshot?.sample_library} onChooseFolder={()=>isPreview||!api?Promise.resolve(null):api.chooseFile('open','sample_folder')}/>
       :page==='SOUND'&&track.device==='sampler'?<SamplerPage key={selected+':'+track.sampler?.id} track={track} trackIndex={selected}
         runtime={snapshot?.samplers?.[selected]} record={snapshot?.sampler_record} pads={padChoices(project.tracks)} tracks={project.tracks} bpm={project.bpm}
         library={snapshot?.sample_library} onChooseFolder={()=>isPreview||!api?Promise.resolve(null):api.chooseFile('open','sample_folder')}

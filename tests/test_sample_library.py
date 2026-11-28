@@ -47,6 +47,48 @@ class Folders(unittest.TestCase):
         lib.close()
 
 
+class Tidy(unittest.TestCase):
+    """28 Nov: Remove a recording (to the bin, with Undo), star favourites, and sort the library."""
+    def setUp(self):
+        import os
+        self.dir=Path(tempfile.mkdtemp());self.root=self.dir/'lib'
+        self.old=os.environ.get('XDG_DATA_HOME');os.environ['XDG_DATA_HOME']=str(self.dir/'share')
+        for k,name in enumerate(['b take','a take','c take']):
+            p=tone_wav(self.root/'Plugins'/(name+'.wav'));os.utime(p,(1000+k,1000+k))
+        self.lib=SampleLibrary(self.dir/'data',48000,default_root=self.dir/'Samples');self.lib.add_load_folder(self.root)
+        wait(lambda:not self.lib.snapshot()['scanning'] and self.lib.snapshot()['revision']>0)
+    def tearDown(self):
+        import os
+        self.lib.close();shutil.rmtree(self.dir,ignore_errors=True)
+        if self.old is None:os.environ.pop('XDG_DATA_HOME',None)
+        else:os.environ['XDG_DATA_HOME']=self.old
+    def names(self):return [i['name'] for i in self.lib.snapshot()['page']['items']]
+    def path(self,name):return str(self.root/'Plugins'/(name+'.wav'))
+
+    def test_sort_newest_by_name_and_favourites_first(self):
+        self.lib.browse('Plugins');self.assertEqual(self.names(),['c take','a take','b take'])
+        self.lib.browse('Plugins',0,'name');self.assertEqual(self.names(),['a take','b take','c take'])
+        self.lib.set_favourite(self.path('b take'))
+        self.lib.browse('Plugins',0,'fav');self.assertEqual(self.names(),['b take','c take','a take'])
+        self.assertEqual([i['fav'] for i in self.lib.snapshot()['page']['items']],[True,False,False])
+        again=SampleLibrary(self.dir/'data',48000);self.assertEqual(again.sort,'fav');self.assertIn(self.path('b take'),again.favourites);again.close()
+        self.lib.set_favourite(self.path('b take'),False);self.assertEqual(self.lib.favourites,set())
+        with self.assertRaises(ValueError):self.lib.set_favourite('/etc/passwd')
+
+    def test_remove_puts_the_file_in_the_bin_and_undo_brings_it_back(self):
+        self.lib.browse('Plugins');self.lib.set_favourite(self.path('a take'))
+        self.lib.remove(self.path('a take'))
+        self.assertFalse(Path(self.path('a take')).exists());self.assertEqual(self.names(),['c take','b take'])
+        self.assertEqual(self.lib.snapshot()['removed'],'a take')
+        trash=self.dir/'share'/'Trash';self.assertTrue((trash/'files'/'a take.wav').exists())
+        self.assertIn('Path=','\n'.join(p.read_text() for p in (trash/'info').iterdir()))
+        self.lib.restore()
+        wait(lambda:not self.lib.snapshot()['scanning'] and 'a take' in self.names())
+        self.assertTrue(Path(self.path('a take')).exists());self.assertIn(self.path('a take'),self.lib.favourites)
+        self.assertEqual(list((trash/'files').iterdir()),[]);self.assertIsNone(self.lib.snapshot()['removed'])
+        with self.assertRaises(ValueError):self.lib.remove('/etc/passwd')
+
+
 class Browse(unittest.TestCase):
     def setUp(self):
         self.dir=Path(tempfile.mkdtemp());root=self.dir/'lib'

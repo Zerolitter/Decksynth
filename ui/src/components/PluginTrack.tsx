@@ -1,10 +1,11 @@
 /* Plugin tracks (27 Nov): a VST3 instrument as a track's device, next to Synth, Drum Rack and Sampler.
-   The page: a tool rack (the plugin, its window, Resample, quick knobs, Swap), the plugin's live Output (a stereo wave
-   and meter, drawn from the frame clock), eight quick knobs in two hands of four, and keys to play it.
+   The page (28 Nov, after Perform's Seq page): the plugin's live Output (a stereo wave on a dB scale and a meter, drawn
+   from the frame clock) with a column of small tools on its right (window, bring to front, Resample, Knobs, Library,
+   Swap), then a bar with the eight quick knobs and the octave, and the keys with Hold and Hide keys on their left.
    An empty Plugin track is the plugin picker itself. Resample captures what the plugin plays: the loop, what you
    play, or one note, and you choose where the take goes after it is done. */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppWindow, ArrowLeftRight, Circle, Download, Hand, Library, Music, Plug, RefreshCw, Repeat, SlidersHorizontal, Square, Trash2, X, AudioLines } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppWindow, ArrowLeftRight, ArrowUpToLine, Circle, Keyboard as KeysIcon, Download, Hand, Library, Music, Plug, RefreshCw, Repeat, SlidersHorizontal, Square, Star, Trash2, X, AudioLines } from 'lucide-react';
 import { deckStore, useDeck } from '../deck-store';
 import { useContextTarget } from './ContextWheel';
 import { useFrame } from '../frame-clock';
@@ -12,6 +13,7 @@ import { CommittedKnob } from './DrumRack';
 import { ValueBox } from './ValueBox';
 import { TouchKeys } from './Performance';
 import { PluginSetup, usePlugins } from './PluginHost';
+import { SampleLibrarySheet, type SampleLibraryState } from './SampleLibrary';
 import { noteName, type PluginParam, type PluginStatus, type PluginTake, type PluginTrackStatus, type Track } from '../types';
 
 type Send = (cmd: string, args?: unknown) => void;
@@ -36,8 +38,10 @@ deckStore.subscribe(() => {
   for (const [l, r] of out) { ring.l[ring.at % RING] = l; ring.r[ring.at % RING] = r; ring.at++; if (l >= 1 || r >= 1) ring.clip = performance.now(); }
 });
 
+const pos = (v: number) => v <= .001 ? 0 : Math.min(1, (20 * Math.log10(v) + 60) / 60);   // -60 dB..0 dB → 0..1
+
 /** Output: the last ~2 bars of the plugin's own output (L up, R down) and a stereo meter with a clip lamp. */
-function Output({ name, bpm, live }: { name: string; bpm: number; live: boolean }) {
+function Output({ name, bpm, live, children }: { name: string; bpm: number; live: boolean; children?: ReactNode }) {
   const wave = useRef<HTMLCanvasElement>(null), meter = useRef<HTMLCanvasElement>(null), lamp = useRef<HTMLSpanElement>(null), peak = useRef<HTMLElement>(null);
   const bpmRef = useRef(bpm); bpmRef.current = bpm;
   useEffect(() => { if (!live) { ring.l.fill(0); ring.r.fill(0); ring.hold = [0, 0]; } }, [live]);   // no stale wave under "not playing"
@@ -50,12 +54,13 @@ function Output({ name, bpm, live }: { name: string; bpm: number; live: boolean 
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
     const span = Math.min(RING, Math.max(64, Math.round(8 * 60 / Math.max(30, bpmRef.current) * 48000 / 256)));   // 2 bars of 4/4
     const mid = h / 2, scale = mid - 6;
+    // A dB scale (-60 to 0 dB fills the half height): a plugin at -30 dB is half high, not a flat line (28 Nov).
     g.strokeStyle = css.getPropertyValue('--ui-line-soft').trim(); g.lineWidth = 1;
     g.beginPath(); g.moveTo(0, mid + .5); g.lineTo(w, mid + .5); g.stroke();
     for (const [buf, colour, dir] of [[ring.l, left, -1], [ring.r, right, 1]] as const) {
       g.fillStyle = colour; g.globalAlpha = .78; g.beginPath(); g.moveTo(0, mid);
       for (let k = 0; k < span; k++) {
-        const i = ring.at - span + k; const v = i < 0 ? 0 : Math.min(1, buf[((i % RING) + RING) % RING]);
+        const i = ring.at - span + k; const v = i < 0 ? 0 : pos(buf[((i % RING) + RING) % RING]);
         g.lineTo(k / (span - 1) * w, mid + dir * v * scale);
       }
       g.lineTo(w, mid); g.closePath(); g.fill();
@@ -67,7 +72,6 @@ function Output({ name, bpm, live }: { name: string; bpm: number; live: boolean 
     const mg = m.getContext('2d'); if (!mg) return;
     mg.setTransform(dpr, 0, 0, dpr, 0, 0); mg.clearRect(0, 0, mw, mh);
     const level = (buf: Float32Array) => { let v = 0; for (let k = 1; k <= 10; k++) { const i = ring.at - k; if (i >= 0) v = Math.max(v, buf[i % RING]); } return v; };
-    const pos = (v: number) => v <= .001 ? 0 : Math.min(1, (20 * Math.log10(v) + 60) / 60);
     const bw = (mw - 6) / 2;
     [level(ring.l), level(ring.r)].forEach((v, ch) => {
       ring.hold[ch] = Math.max(v, ring.hold[ch] * .97);
@@ -80,7 +84,7 @@ function Output({ name, bpm, live }: { name: string; bpm: number; live: boolean 
     if (peak.current) { const t = dB(Math.max(ring.hold[0], ring.hold[1])); if (peak.current.textContent !== t + ' dB') peak.current.textContent = t + ' dB'; }
   });
   return <section className="pt-out" aria-label={'Output of ' + name}>
-    <header><h2>Output</h2><span>what {name} plays, before this track's FX</span><i /><span>peak <b ref={peak}>−∞ dB</b></span></header>
+    <header title={'What ' + name + ' plays, before this track\'s FX'}><h2>Output</h2>{children}<i /><span>peak <b ref={peak}>−∞ dB</b></span></header>
     <div className="pt-out-body">
       <div className="pt-wave">{!live ? <p className="pt-wave-note">Not playing yet</p> : null}<canvas ref={wave} aria-hidden="true" /><b className="pt-ch l">L</b><b className="pt-ch r">R</b></div>
       <div className="pt-meter"><span ref={lamp} className="pt-clip">CLIP</span><canvas ref={meter} role="img" aria-label="Output level, left and right" /><span className="pt-lr"><b>L</b><b>R</b></span></div>
@@ -88,16 +92,27 @@ function Output({ name, bpm, live }: { name: string; bpm: number; live: boolean 
   </section>;
 }
 
-/** The keys: Perform's own keyboard, with its Pitch, Mod and AT strips, played through this track (so Perform,
- *  the arp and REC hear them, and the strips reach the plugin). Three octaves from `base`. */
+/** Play: a bar (the quick knobs, the octave) above Perform's own keyboard with its Pitch, Mod and AT strips, played through
+ *  this track (so Perform, the arp and REC hear them, and the strips reach the plugin), with Hold and Hide keys on the
+ *  left like Perform. Three octaves from `base`. */
 const NO_NOTES: number[] = [], NONE = new Set<number>();
-function Keys({ onMidi, base, setBase }: { onMidi: (s: number, a: number, b: number) => void; base: number; setBase: (n: number) => void }) {
-  return <section className="pt-keys-card" aria-label="Keys">
-    <header><b>Keys</b><span>play the plugin</span><i />
+let keysShown = true;                                // kept while the app runs, across tracks
+function Play({ onMidi, base, setBase, hold, setHold, knobs }: { onMidi: (s: number, a: number, b: number) => void; base: number; setBase: (n: number) => void;
+  hold: boolean; setHold: (on: boolean) => void; knobs: ReactNode }) {
+  const [shown, setShown] = useState(keysShown);
+  const show = (on: boolean) => { keysShown = on; setShown(on); };
+  const side = <div className="pt-side">
+    <button type="button" className={'pt-side-btn' + (hold ? ' on' : '')} aria-pressed={hold} title="Hold: the notes you play stay down until you turn Hold off"
+      onClick={() => setHold(!hold)}>Hold</button>
+    <button type="button" className="pt-side-btn" aria-label={(shown ? 'Hide' : 'Show') + ' keys'} title={(shown ? 'Hide' : 'Show') + ' the keys'}
+      aria-expanded={shown} aria-controls="plugin-keys" onClick={() => show(!shown)}><KeysIcon size={20} /></button></div>;
+  return <section className={'pt-play' + (shown ? '' : ' folded')} aria-label="Play">
+    <div className="pt-bar">{shown ? null : side}{knobs}<i />
       <div className="pt-oct"><button type="button" aria-label="Octave down" disabled={base <= 12} onClick={() => setBase(base - 12)}>−</button>
         <span>{noteName(base)}–{noteName(base + 36)}</span>
-        <button type="button" aria-label="Octave up" disabled={base >= 84} onClick={() => setBase(base + 12)}>+</button></div></header>
-    <TouchKeys id="plugin-keys" base={base} keyCount={37} held={NO_NOTES} sounding={NONE} channel={0} onMidi={onMidi} chord={null} scale={null} />
+        <button type="button" aria-label="Octave up" disabled={base >= 84} onClick={() => setBase(base + 12)}>+</button></div></div>
+    {shown ? <div className="pt-keys-row">{side}
+      <TouchKeys id="plugin-keys" base={base} keyCount={37} held={NO_NOTES} sounding={NONE} channel={0} onMidi={onMidi} chord={null} scale={null} /></div> : null}
   </section>;
 }
 
@@ -207,7 +222,9 @@ function ResampleSheet({ track, name, bars, send, onClose }: { track: number; na
   const leave = useRef(() => {}); leave.current = () => { if (state === 'armed' || state === 'recording') send('plugin_track', ['take_discard']); onClose(); };
   useEffect(() => { const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); leave.current(); } };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, []);
-  useEffect(() => { if (state === 'done') setTrim([0, 1]); }, [state]);
+  // The name the take is saved under: the plugin and the key at first; Sir types the preset's name (28 Nov).
+  const [takeName, setTakeName] = useState(''), [fav, setFav] = useState(false);
+  useEffect(() => { if (state === 'done') { setTrim([0, 1]); setTakeName(take?.label ?? ''); setFav(false); } }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
   const start = (secs = hold) => send('plugin_track', ['resample', track, mode, mode === 'note' ? { note, velocity: 100, hold: secs } : {}]);
   /* One Note: hold Record and the note sounds for as long as your finger is down (a quick tap uses Length). */
   const [heldMs, setHeldMs] = useState<number | null>(null);
@@ -252,10 +269,13 @@ function ResampleSheet({ track, name, bars, send, onClose }: { track: number; na
           <span>Normalize</span><div className="pt-seg" role="group" aria-label="Normalize">
             <button type="button" aria-pressed={!normalize} onClick={() => setNormalize(false)}>Off</button>
             <button type="button" aria-pressed={normalize} onClick={() => setNormalize(true)}>−1 dB</button></div></div>
+        <div className="pt-name-row">
+          <label>Name<input value={takeName} maxLength={80} placeholder={take?.label} onChange={e => setTakeName(e.target.value)} onKeyDown={e => e.stopPropagation()} /></label>
+          <button type="button" className={'pt-fav' + (fav ? ' on' : '')} aria-pressed={fav} onClick={() => setFav(!fav)}><Star size={16} />Favourite</button></div>
         <div className="pt-dest">
-          <button type="button" disabled={pt?.saving} onClick={() => { send('plugin_track', ['take_keep', 'new', trim[0], trim[1], normalize]); onClose(); }}>
+          <button type="button" disabled={pt?.saving} onClick={() => { send('plugin_track', ['take_keep', 'new', trim[0], trim[1], normalize, takeName, fav]); onClose(); }}>
             <AudioLines size={24} /><span><b>New Sampler track</b><small>plays it on the keys</small></span></button>
-          <button type="button" disabled={pt?.saving} onClick={() => { send('plugin_track', ['take_keep', 'library', trim[0], trim[1], normalize]); onClose(); }}>
+          <button type="button" disabled={pt?.saving} onClick={() => { send('plugin_track', ['take_keep', 'library', trim[0], trim[1], normalize, takeName, fav]); onClose(); }}>
             <Library size={24} /><span><b>Library only</b><small>category Plugins</small></span></button>
         </div></> : <footer className="pt-rec-foot">
         <span className="pt-rec-time"><i className={state === 'recording' ? 'on' : ''} />{state === 'recording' ? clock(take?.seconds ?? 0) : state === 'armed' ? 'Waiting for your first note…' : ''}</span>
@@ -292,55 +312,71 @@ function Picker({ status, send, track, onBack }: { status: PluginStatus | null; 
   </section>;
 }
 
-export function PluginTrackPage({ track, trackIndex, bpm, bars, send, onMidi }: { track: Track; trackIndex: number; bpm: number; bars: number; send: Send;
-  onMidi: (s: number, a: number, b: number) => void }) {
+export function PluginTrackPage({ track, trackIndex, bpm, bars, send, onMidi, library, onChooseFolder }: { track: Track; trackIndex: number; bpm: number; bars: number;
+  send: Send; onMidi: (s: number, a: number, b: number) => void; library?: SampleLibraryState | null; onChooseFolder(): Promise<string | null> }) {
   const status = usePlugins(), pt = usePluginTrack();
   const spec = track.plugin;
   const [swap, setSwap] = useState(false), [quickOpen, setQuickOpen] = useState(false), [slot, setSlot] = useState(0), [resample, setResample] = useState(false);
-  const [base, setBase] = useState(48);
+  const [libOpen, setLibOpen] = useState(false), [base, setBase] = useState(48), [hold, setHoldState] = useState(false);
   const l = status?.loaded, here = !!(l && spec?.path && l.path === spec.path && l.track === trackIndex);
   // The plugin plays on the track whose page is open: load it (or move it here) when it isn't.
   useEffect(() => { if (spec?.path && status?.setup === 'ready' && status.scanned && !here && !status.busy) send('plugin_track', ['activate', trackIndex]); },
     [spec?.path, trackIndex, here, status?.setup, status?.scanned, status?.busy]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (spec?.path) setSwap(false); }, [spec?.path]);
-  const live = here && !!l?.live, effect = here && l?.kind === 'effect';
+  // Hold: a key you let go of stays down (its note-off waits here) until Hold goes off or the page closes.
+  const latched = useRef(new Set<number>()), holdRef = useRef(hold), midi = useRef(onMidi); holdRef.current = hold; midi.current = onMidi;
+  const letGo = () => { for (const n of latched.current) midi.current(0x80, n, 0); latched.current.clear(); };
+  useEffect(() => letGo, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const setHold = (on: boolean) => { if (!on) letGo(); setHoldState(on); };
+  const play = (s: number, a: number, b: number) => {
+    const kind = s & 0xF0;
+    if (holdRef.current && (kind === 0x80 || (kind === 0x90 && b === 0))) { latched.current.add(a); return; }
+    if (kind === 0x90 && b > 0 && latched.current.delete(a)) midi.current(0x80 | (s & 15), a, 0);   // played again: strike it anew
+    midi.current(s, a, b);
+  };
+  const live = here && !!l?.live, effect = here && l?.kind === 'effect', editorOpen = here && !!l?.editor;
   const pick = (i: number) => { setSlot(i); setQuickOpen(true); };
-  // Touch-hold or right-click the tool rack: its secondary actions in the radial menu.
+  // Touch-hold or right-click the tools: their actions in the radial menu.
   // Every hook stays above the picker's early return: a hook below it blanked the window on Swap (28 Nov).
   const context = useContextTarget(() => ({ area: 'sound', accent: 'var(--c-plugin)', kind: 'plugin', label: spec?.name ?? 'Plugin', caps: {
     ...(spec?.path && here && !status?.busy ? { open: () => send('plugin', [l?.editor ? 'editor_close' : 'editor']), knobs: () => pick(Math.max(0, spec.quick.findIndex(q => !q))) } : {}),
     ...(live ? { takeRecord: () => setResample(true) } : {}), swap: () => setSwap(true) } }));
+  const sheet = libOpen ? <SampleLibrarySheet library={library} browse startCategory="Plugins" send={send} onChooseFolder={onChooseFolder}
+    onClose={() => { setLibOpen(false); send('sample_library_stop', null); }} /> : null;
   if (!spec?.path || swap) return <div className="pt-page" style={{ ['--pad-accent' as string]: 'var(--c-plugin)' }}>
     <Picker status={status} send={send} track={trackIndex} onBack={swap ? () => setSwap(false) : undefined} />
-    <Keys onMidi={onMidi} base={base} setBase={setBase} /></div>;
+    <Play onMidi={play} base={base} setBase={setBase} hold={hold} setHold={setHold} knobs={null} /></div>;
   const words = status?.busy === 'loading' ? 'Loading…' : !here ? (status?.error ?? 'Not loaded') : effect ? 'An effect: it belongs on the FX page'
     : l?.live_fault ? l.live_fault : live ? 'Playing' : 'Starting…';
   const learning = pt?.learning ?? null;
+  const knobs = <div className="pt-knobs" role="group" aria-label="Quick knobs">{spec.quick.slice(0, QUICK).map((q, i) =>
+    <QuickKnob key={i + ':' + (q?.i ?? 'x')} track={trackIndex} slot={i} q={q} value={pt?.quick?.[i] ?? null} send={send} onPick={() => here && pick(i)}
+      learning={learning?.[0] === trackIndex && learning[1] === i} />)}</div>;
   return <div className="pt-page" style={{ ['--pad-accent' as string]: 'var(--c-plugin)' }}>
     <div className="pt-top">
-      <section {...context} className="pt-rack" aria-label="Plugin tools">
-        <div className="pt-display"><b title={spec.path}>{spec.name}</b><span className={live ? 'ok' : l?.live_fault || (!here && status?.error) ? 'bad' : ''}>{live ? '● ' : ''}{words}</span>
-          {here && !live && l?.live_fault ? <button type="button" className="pt-again" onClick={() => send('plugin_track', ['activate', trackIndex])}><RefreshCw size={16} />Start again</button> : null}</div>
-        <div className="pt-tools">
-          <button type="button" className={'pt-tool win' + (here && l?.editor ? ' on' : '')} aria-pressed={here && !!l?.editor} disabled={!here || !!status?.busy}
-            onClick={() => send('plugin', [l?.editor ? 'editor_close' : 'editor'])}><AppWindow size={24} />{l?.editor && here ? 'Close window' : 'Window'}</button>
-          <button type="button" className={'pt-tool rec' + (resample ? ' on' : '')} disabled={!live} onClick={() => setResample(true)}><Circle size={24} />Resample</button>
-          <button type="button" className={'pt-tool knobs' + (quickOpen ? ' on' : '')} disabled={!here} onClick={() => pick(Math.max(0, spec.quick.findIndex(q => !q)))}><SlidersHorizontal size={24} />Knobs</button>
-          <button type="button" className="pt-tool swap" onClick={() => setSwap(true)}><ArrowLeftRight size={24} />Swap</button>
-        </div>
-      </section>
-      <Output name={spec.name} bpm={bpm} live={live} />
+      <Output name={spec.name} bpm={bpm} live={live}>
+        <b className="pt-name" title={spec.path}>{spec.name}</b>
+        <span className={'pt-state' + (live ? ' ok' : l?.live_fault || (!here && status?.error) ? ' bad' : '')}>{live ? '● ' : ''}{words}</span>
+        {here && !live && l?.live_fault ? <button type="button" className="pt-again" onClick={() => send('plugin_track', ['activate', trackIndex])}><RefreshCw size={16} />Start again</button> : null}
+      </Output>
+      <div {...context} className="pt-rail" role="toolbar" aria-label="Plugin tools">
+        <button type="button" className={'win' + (editorOpen ? ' on' : '')} aria-pressed={editorOpen} disabled={!here || !!status?.busy}
+          aria-label={(editorOpen ? 'Close ' : 'Open ') + spec.name + ' window'} onClick={() => send('plugin', [l?.editor ? 'editor_close' : 'editor'])}>
+          <AppWindow size={18} /><span>{editorOpen ? 'Close' : 'Window'}</span></button>
+        <button type="button" className="front" disabled={!editorOpen || !l?.paged} aria-label={'Bring ' + spec.name + ' window to the front'}
+          title={!l?.paged ? 'Only the Decksynth VST3 helper can raise the window' : 'Bring the plugin window above Decksynth'}
+          onClick={() => send('plugin', ['editor_front'])}><ArrowUpToLine size={18} /><span>Front</span></button>
+        <button type="button" className={'rec' + (resample ? ' on' : '')} disabled={!live} aria-label="Resample" onClick={() => setResample(true)}><Circle size={18} /><span>Resample</span></button>
+        <button type="button" className={'knobs' + (quickOpen ? ' on' : '')} disabled={!here} aria-label="Quick knobs"
+          onClick={() => quickOpen ? setQuickOpen(false) : pick(Math.max(0, spec.quick.findIndex(q => !q)))}><SlidersHorizontal size={18} /><span>Knobs</span></button>
+        <button type="button" className={'lib' + (libOpen ? ' on' : '')} aria-label="Sample library" onClick={() => setLibOpen(!libOpen)}><Library size={18} /><span>Library</span></button>
+        <button type="button" className="swap" aria-label="Swap plugin" onClick={() => setSwap(true)}><ArrowLeftRight size={18} /><span>Swap</span></button>
+      </div>
     </div>
-    <section className="pt-quick" aria-label="Quick knobs">
-      <header><h2>Quick knobs</h2><span>{spec.quick.filter(Boolean).length} of 8 · saved with this track</span><i />
-        <button type="button" disabled={!here} onClick={() => pick(slot)}><SlidersHorizontal size={16} />Choose</button></header>
-      <div className="pt-hands">{[0, 1].map(h => <div key={h} className="pt-hand">{spec.quick.slice(h * 4, h * 4 + 4).map((q, k) => { const i = h * 4 + k;
-        return <QuickKnob key={i + ':' + (q?.i ?? 'x')} track={trackIndex} slot={i} q={q} value={pt?.quick?.[i] ?? null} send={send} onPick={() => here && pick(i)}
-          learning={learning?.[0] === trackIndex && learning[1] === i} />; })}</div>)}</div>
-    </section>
-    <Keys onMidi={onMidi} base={base} setBase={setBase} />
+    <Play onMidi={play} base={base} setBase={setBase} hold={hold} setHold={setHold} knobs={knobs} />
     {quickOpen && status ? <QuickSheet track={trackIndex} spec={spec} status={status} send={send} slot={slot} setSlot={setSlot} learning={learning} onClose={() => setQuickOpen(false)} /> : null}
     {resample ? <ResampleSheet track={trackIndex} name={spec.name} bars={bars} send={send} onClose={() => setResample(false)} /> : null}
+    {sheet}
   </div>;
 }
 
@@ -350,9 +386,11 @@ export function PluginWindowButton({ track, spec, send }: { track: number; spec:
   const here = !!(l && spec?.path && l.path === spec.path && l.track === track);
   if (!spec?.path) return null;
   const open = here && !!l?.editor;
-  return <button type="button" className={'page-track-window' + (open ? ' on' : '')} aria-pressed={open}
+  const win = <button type="button" className={'page-track-window' + (open ? ' on' : '')} aria-pressed={open}
     aria-label={(open ? 'Close ' : 'Open ') + spec.name + ' window'} title={(open ? 'Close ' : 'Open ') + spec.name + '\'s window'} disabled={!!status?.busy}
     onClick={() => here ? send('plugin', [open ? 'editor_close' : 'editor']) : send('plugin_track', ['activate', track])}>
     <AppWindow size={18} /></button>;
+  // Open, it gets a second button that brings the window above Decksynth (it opens behind a full-screen app).
+  return open && l?.paged ? <>{win}<button type="button" className="page-track-window" aria-label={'Bring ' + spec.name + ' window to the front'}
+    title={'Bring ' + spec.name + '\'s window to the front'} onClick={() => send('plugin', ['editor_front'])}><ArrowUpToLine size={18} /></button></> : win;
 }
-
