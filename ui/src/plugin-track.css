@@ -168,10 +168,9 @@
 .sv-plug-found li em{display:flex;align-items:center;gap:4px;font-style:normal;font-size:12px;font-weight:700;color:var(--c-plugin);white-space:nowrap}
 
 /* Record, a strip under the Output (28 Nov): the keys stay free while a take records, and the take draws over the Output's wave */
-.pt-rec{flex:none;display:flex;align-items:center;gap:8px;min-height:58px;padding:6px 8px 6px 14px;border-radius:var(--ui-r-lg);border:1px solid var(--ui-line);background:var(--ui-surface)}
+.pt-rec{flex:none;display:flex;align-items:center;gap:8px;min-height:58px;padding:6px 8px;border-radius:var(--ui-r-lg);border:1px solid var(--ui-line);background:var(--ui-surface)}
 .pt-rec.armed,.pt-rec.recording{border-color:var(--ui-rec);background:color-mix(in srgb,var(--ui-rec) 7%,var(--ui-surface))}
 .pt-rec.done{border-color:color-mix(in srgb,var(--c-plugin) 60%,var(--ui-line))}
-.pt-rec h2{flex:none;display:flex;align-items:center;gap:6px;font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ui-rec-soft);font-weight:800;margin-right:4px}
 .pt-rec>button,.pt-rec .pt-modes button,.pt-rec .pt-seg button{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 12px;border-radius:9px;border:1px solid var(--ui-line);
   background:var(--ui-surface-hi);font-weight:700;font-size:13px;color:var(--ui-text-1);white-space:nowrap}
 .pt-rec .pt-modes{flex:none;display:flex;gap:3px;padding:3px;border-radius:10px;border:1px solid var(--ui-line);background:var(--ui-black)}

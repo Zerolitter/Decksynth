@@ -249,10 +249,9 @@ function Recorder({ track, name, bars, send, trim, setTrim }: { track: number; n
   const keep = (dest: 'new' | 'library') => send('plugin_track', ['take_keep', dest, trim[0], trim[1], normalize, takeName, fav]);
   const MODES: [typeof mode, string, typeof Hand][] = [['loop', 'Loop · ' + bars + ' bars', Repeat], ['play', 'What I play', Hand], ['note', 'One note', Music]];
   const hint = mode === 'loop' ? 'Plays this track\'s loop through ' + name + ' and keeps the tail'
-    : mode === 'play' ? 'Arm, then play: it starts on your first note and ends 2 s after the sound dies'
+    : mode === 'play' ? 'Press Record, then play: it starts on your first note and ends 2 s after the sound dies'
     : 'Tap for the Tap length, or hold Record as long as the note should sound';
   return <section className={'pt-rec ' + state} aria-label="Record">
-    <h2><Circle size={16} />Record</h2>
     {state === 'done' ? <>
       <button type="button" onClick={() => { send('plugin_track', ['take_discard']); setTimeout(start, 0); }}><Repeat size={16} />Again</button>
       <button type="button" onClick={() => send('plugin_track', ['take_discard'])}><Trash2 size={16} />Discard</button>
@@ -264,12 +263,16 @@ function Recorder({ track, name, bars, send, trim, setTrim }: { track: number; n
       <button type="button" className="pt-keep" disabled={pt?.saving} onClick={() => keep('new')}><AudioLines size={16} />New Sampler track</button>
       <button type="button" className="pt-keep" disabled={pt?.saving} onClick={() => keep('library')}><Library size={16} />Library only</button>
     </> : busy ? <>
+      <button type="button" className="pt-stop" disabled={state !== 'recording'} onClick={() => send('plugin_track', ['resample_stop'])}><Square size={16} />Stop and keep</button>
       <span className="pt-rec-time"><i className={state === 'recording' ? 'on' : ''} />{state === 'recording' ? clock(take?.seconds ?? 0) : 'Waiting for your first note…'}</span>
       {state === 'recording' && take ? <span className="pt-rec-note">peak {dB(take.peak)} dB · {mode === 'play' ? 'ends 2 s after the sound dies' : 'ends when the tail is quiet'}</span> : null}
       <i />
       <button type="button" onClick={() => send('plugin_track', ['take_discard'])}><X size={16} />Cancel</button>
-      <button type="button" className="pt-stop" disabled={state !== 'recording'} onClick={() => send('plugin_track', ['resample_stop'])}><Square size={16} />Stop and keep</button>
     </> : <>
+      <button type="button" className="pt-record" data-context-ignore disabled={!pt}
+        title={mode === 'note' ? 'Tap records the Tap length; hold records for as long as you hold' : undefined}
+        onPointerDown={recDown} onPointerUp={recUp(false)} onPointerCancel={recUp(true)}
+        onClick={e => { if (mode !== 'note' || e.detail === 0) start(); }}><Circle size={16} fill="currentColor" />{heldMs !== null ? (heldMs / 1000).toFixed(1) + ' s' : 'Record'}</button>
       <div className="pt-modes" role="radiogroup" aria-label="What to record">
         {MODES.map(([m, t, Icon]) => <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}><Icon size={16} />{t}</button>)}</div>
       {mode === 'note' ? <>
@@ -277,10 +280,6 @@ function Recorder({ track, name, bars, send, trim, setTrim }: { track: number; n
         <ValueBox label="Tap length" value={hold} min={.1} max={30} step={.5} coarse={5} fine={.1} format={n => (Math.round(n * 10) / 10) + ' s'} onChange={n => setHold(Math.round(n * 10) / 10)} />
       </> : null}
       <span className="pt-rec-hint">{hint}</span>
-      <button type="button" className="pt-record" data-context-ignore disabled={!pt}
-        title={mode === 'note' ? 'Tap records the Tap length; hold records for as long as you hold' : undefined}
-        onPointerDown={recDown} onPointerUp={recUp(false)} onPointerCancel={recUp(true)}
-        onClick={e => { if (mode !== 'note' || e.detail === 0) start(); }}><Circle size={16} />{heldMs !== null ? (heldMs / 1000).toFixed(1) + ' s' : mode === 'play' ? 'Arm' : 'Record'}</button>
     </>}
   </section>;
 }
