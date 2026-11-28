@@ -62,6 +62,8 @@ class SampleLibrary:
         self._preview = None; self._preview_token = 0; self.playing = None
         try:
             value = read_settings(self.path) if self.path else None
+            # The Drum Rack once kept its folder in this file too ({version, root}); that is not ours: use the defaults.
+            if isinstance(value, dict) and 'root' in value and 'load' not in value: value = None
             if value is not None: self._apply(self.validate(value))
         except (OSError, ValueError) as exc:
             self.error = 'Could not read the sample library folders: ' + str(exc)

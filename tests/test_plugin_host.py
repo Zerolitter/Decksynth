@@ -110,6 +110,9 @@ class LiveEngine(unittest.TestCase):
         self.assertLess(max(abs(a - b) for a, b in zip(*outs)), 1e-6)
 
 
+KEYS = [(0, bytes((0x80, n, 0))) for n in range(128)]
+
+
 class LiveTransport(unittest.TestCase):
     """The audio loop's side of the live socket, without a helper: it never waits and never hangs a note."""
     def setUp(self):
@@ -129,7 +132,7 @@ class LiveTransport(unittest.TestCase):
     def test_turning_live_on_first_releases_notes_the_plugin_still_holds(self):
         self.host.live_reset = True
         self.host.send_live([(5, b'\x90\x40\x64')])
-        self.assertEqual(self.packet(), (0, 256, [(0, b'\xb0\x7b\x00'), (5, b'\x90\x40\x64')]))
+        self.assertEqual(self.packet(), (0, 256, [(0, b'\xb0\x7b\x00')] + KEYS + [(5, b'\x90\x40\x64')]))
         self.host.send_live([])
         self.assertEqual(self.packet(), (1, 256, []))
 
@@ -137,7 +140,26 @@ class LiveTransport(unittest.TestCase):
         self.host.send_live([]); self.packet()
         self.host.release_notes()
         self.host.send_live([(5, b'\x90\x40\x64')])
-        self.assertEqual(self.packet(), (1, 256, [(0, b'\xb0\x7b\x00'), (5, b'\x90\x40\x64')]))
+        self.assertEqual(self.packet(), (1, 256, [(0, b'\xb0\x7b\x00')] + KEYS + [(5, b'\x90\x40\x64')]))
+
+    def test_all_notes_off_also_sends_a_real_note_off_for_every_note(self):
+        # A VST3 plugin with MIDI mapping (Massive X) never sees CC 123 through the JUCE host: a chord preset kept
+        # chiming on its own (28 Nov). Every key on channel 1 and each note still sounding elsewhere gets a note-off.
+        self.host.send_live([(1, b'\x90\x3c\x64'), (2, b'\x92\x40\x64'), (3, b'\x93\x41\x64'), (4, b'\x83\x41\x00')]); self.packet()
+        self.assertEqual(self.host.live_sounding, {(0, 60), (2, 64)})
+        self.host.send_live([(7, b'\xb0\x7b\x00')])
+        _, _, events = self.packet()
+        self.assertEqual(events, [(7, b'\xb0\x7b\x00')] + [(7, m) for _, m in KEYS] + [(7, b'\x82\x40\x00')])
+        self.assertEqual(self.host.live_sounding, set())   # channel 3's note was released too
+
+    def test_turning_live_on_releases_a_note_held_from_before(self):
+        self.host.send_live([(0, b'\x90\x45\x64')]); self.packet()
+        self.host.live_reply_seq = self.host.live_seq
+        self.host.live_reset = True
+        self.host.send_live([])
+        _, _, events = self.packet()
+        self.assertIn((0, b'\x80\x45\x00'), events)
+        self.assertEqual(self.host.live_sounding, set())
 
     def test_a_renderer_warming_up_skips_blocks_instead_of_failing(self):
         import time

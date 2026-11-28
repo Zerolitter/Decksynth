@@ -303,18 +303,19 @@ export function PluginTrackPage({ track, trackIndex, bpm, bars, send, onMidi }: 
   useEffect(() => { if (spec?.path && status?.setup === 'ready' && status.scanned && !here && !status.busy) send('plugin_track', ['activate', trackIndex]); },
     [spec?.path, trackIndex, here, status?.setup, status?.scanned, status?.busy]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (spec?.path) setSwap(false); }, [spec?.path]);
+  const live = here && !!l?.live, effect = here && l?.kind === 'effect';
+  const pick = (i: number) => { setSlot(i); setQuickOpen(true); };
+  // Touch-hold or right-click the tool rack: its secondary actions in the radial menu.
+  // Every hook stays above the picker's early return: a hook below it blanked the window on Swap (28 Nov).
+  const context = useContextTarget(() => ({ area: 'sound', accent: 'var(--c-plugin)', kind: 'plugin', label: spec?.name ?? 'Plugin', caps: {
+    ...(spec?.path && here && !status?.busy ? { open: () => send('plugin', [l?.editor ? 'editor_close' : 'editor']), knobs: () => pick(Math.max(0, spec.quick.findIndex(q => !q))) } : {}),
+    ...(live ? { takeRecord: () => setResample(true) } : {}), swap: () => setSwap(true) } }));
   if (!spec?.path || swap) return <div className="pt-page" style={{ ['--pad-accent' as string]: 'var(--c-plugin)' }}>
     <Picker status={status} send={send} track={trackIndex} onBack={swap ? () => setSwap(false) : undefined} />
     <Keys onMidi={onMidi} base={base} setBase={setBase} /></div>;
-  const live = here && !!l?.live, effect = here && l?.kind === 'effect';
   const words = status?.busy === 'loading' ? 'Loading…' : !here ? (status?.error ?? 'Not loaded') : effect ? 'An effect: it belongs on the FX page'
     : l?.live_fault ? l.live_fault : live ? 'Playing' : 'Starting…';
   const learning = pt?.learning ?? null;
-  const pick = (i: number) => { setSlot(i); setQuickOpen(true); };
-  // Touch-hold or right-click the tool rack: its secondary actions in the radial menu.
-  const context = useContextTarget(() => ({ area: 'sound', accent: 'var(--c-plugin)', kind: 'plugin', label: spec.name, caps: {
-    ...(here && !status?.busy ? { open: () => send('plugin', [l?.editor ? 'editor_close' : 'editor']), knobs: () => pick(Math.max(0, spec.quick.findIndex(q => !q))) } : {}),
-    ...(live ? { takeRecord: () => setResample(true) } : {}), swap: () => setSwap(true) } }));
   return <div className="pt-page" style={{ ['--pad-accent' as string]: 'var(--c-plugin)' }}>
     <div className="pt-top">
       <section {...context} className="pt-rack" aria-label="Plugin tools">

@@ -37,6 +37,20 @@ class LibraryServiceTests(unittest.TestCase):
         self.assertEqual(len(s.snapshot()['folders']),1)
         return s
 
+    def test_drum_and_sampler_libraries_keep_their_own_folders(self):
+        # They shared sample-library.json in two shapes and broke each other ("Invalid load folders", 28 Nov).
+        from decksynth.sample_library import SampleLibrary
+        (self.settings/'sample-library.json').write_text(json.dumps(dict(version=1,root=str(self.assets))))   # an old drum file
+        s=self.service();self.wait(s,lambda state:not state['scanning'] and state['root']==str(self.assets))
+        self.assertIsNone(s.snapshot()['error']);s.close()
+        self.assertEqual(json.loads((self.settings/'drum-library.json').read_text())['root'],str(self.assets))
+        lib=SampleLibrary(self.settings,48000);self.addCleanup(lib.close) if hasattr(lib,'close') else None
+        self.assertIsNone(lib.error)
+        extra=self.root/'More';extra.mkdir();lib.add_load_folder(str(extra))
+        again=SampleLibrary(self.settings,48000);self.assertIsNone(again.error);self.assertIn(str(extra.resolve()),again.load_folders)
+        s2=self.service();self.wait(s2,lambda state:not state['scanning'] and state['root']==str(self.assets))
+        self.assertIsNone(s2.snapshot()['error'])
+
     def test_folder_load_is_one_undo_and_preserves_song_and_other_voices(self):
         s=self.scanned();before=copy.deepcopy(self.e.project.data());n=len(self.e.history)
         self.e.voice_on(1,60,100,('loop',1,0));self.e.playing=True

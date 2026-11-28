@@ -36,6 +36,14 @@ def _is_off(msg):
 
 MAX_LIVE_EVENTS = 512                              # the helpers' limit per block
 ALL_NOTES_OFF = b'\xb0\x7b\x00'                     # MIDI CC 123, channel 1
+# A VST3 plugin that maps MIDI controllers to its own controls (Massive X does) never sees CC 123: the JUCE host turns
+# it into a control change or drops it. So a release also sends a real note-off for each note: every key on channel 1
+# (where the keys, arp and clips play a plugin) and each note still sounding on another channel.
+KEYS_OFF = tuple((0, bytes((0x80, n, 0))) for n in range(128))
+
+
+def _all_off(msg):
+    return (msg[0] & 0xF0) == 0xB0 and msg[1] == 123
 NOTE_NAMES = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')
 
 
@@ -114,7 +122,7 @@ class PluginHost:
         self.plugins = []; self.vst2 = 0; self.scanning = False; self.scanned = False
         self.loaded = None; self.busy = None; self.editor = False; self.load_deadline = None
         self.setup = None                              # a running set up: dict(proc, progress)
-        self.take = None; self.error = None; self.live_socket = None; self.live_blocks = deque(maxlen=8); self.live_seq = 0; self.live_reply_seq = 0; self.live_delay_blocks = 0; self.live_fault = None; self.live_reset = False; self.live_carry = []; self.live_warm_until = 0.
+        self.take = None; self.error = None; self.live_socket = None; self.live_blocks = deque(maxlen=8); self.live_seq = 0; self.live_reply_seq = 0; self.live_delay_blocks = 0; self.live_fault = None; self.live_reset = False; self.live_carry = []; self.live_warm_until = 0.; self.live_sounding = set()
         self.revision = 0; self._scan_result = None
         self._listen = None; self.listening = None
         self.backend = None
@@ -340,9 +348,11 @@ class PluginHost:
                 self.live_carry = [(0, m) for _, m in events if _is_off(m)]; return
             self._live_failed('Live renderer fell behind'); return
         if self.live_reset: events = [(0, ALL_NOTES_OFF)] + events; self.live_reset = False
+        if any(_all_off(m) for _, m in events): events = self._release_all(events)
         if len(events) > MAX_LIVE_EVENTS:
             self.live_carry = [(0, m) for _, m in events[MAX_LIVE_EVENTS:] if _is_off(m)][:MAX_LIVE_EVENTS]
             events = events[:MAX_LIVE_EVENTS]
+        self._track_sounding(events)
         body = b''.join(struct.pack('<H3s', int(at), msg) for at, msg in events)
         try:
             # MSG_DONTWAIT: a full socket means the helper is stuck; that is a fault, never a wait in the audio loop.
@@ -352,6 +362,24 @@ class PluginHost:
                 raise OSError('partial live block')
             self.live_seq += 1
         except OSError: self._live_failed('Live renderer stopped')
+
+    def _release_all(self, events):
+        """Each All Notes Off in `events` is followed, at the same frame, by real note-offs (see KEYS_OFF)."""
+        out = []
+        for at, msg in events:
+            out.append((at, msg))
+            if _all_off(msg):
+                ch = msg[0] & 0x0F
+                out += [(at, bytes((0x80 | ch, n, 0))) for n in range(128)] if ch else [(at, m) for _, m in KEYS_OFF]
+                out += [(at, bytes((0x80 | c, n, 0))) for c, n in sorted(self.live_sounding) if c != ch]
+        return out
+
+    def _track_sounding(self, events):
+        for _, msg in events:
+            kind, ch = msg[0] & 0xF0, msg[0] & 0x0F
+            if kind == 0x90 and msg[2]: self.live_sounding.add((ch, msg[1]))
+            elif kind == 0x80 or kind == 0x90: self.live_sounding.discard((ch, msg[1]))
+            elif _all_off(msg): self.live_sounding = {k for k in self.live_sounding if k[0] != ch}
 
     def pull_live(self, frames=256):
         """Called by the audio loop before each block: the helper's audio as a (left, right) pair, or None."""
@@ -467,6 +495,7 @@ class PluginHost:
                 if err:
                     self.error = friendly(str(err), list(self.log), ctx.get('name'))[:400]; out.append(dict(error=self.error))
                     continue
+                self.live_sounding = set()
                 self.loaded = dict(path=ctx['path'], name=msg.get('name') or ctx['name'], vendor=msg.get('vendor', ''),
                                    kind=msg.get('kind', 'effect'), paged=self.backend == 'juce', track=ctx.get('track'),
                                    auto_live=ctx.get('track') is not None)

@@ -6,6 +6,15 @@ from .drum_library import scan_library
 from .samples import SampleCache
 from .drum_memory import KitMemory, read_settings, write_settings
 
+# The Drum Rack's library folder. It used to share sample-library.json with the Sampler's library, in another shape,
+# so each overwrote the other ("Invalid load folders", 28 Nov). An old drum-shaped sample-library.json is read once.
+SETTINGS='drum-library.json'
+OLD_SETTINGS='sample-library.json'
+
+
+def _drum_shaped(value):
+    return isinstance(value,dict) and set(value)=={'version','root'}
+
 
 class DrumLibraryService:
     def __init__(self, engine, directory=None, grow=True):
@@ -30,7 +39,11 @@ class DrumLibraryService:
             self._memory_pending=self._memory_seen
         if self.directory:
             try:
-                configured=read_settings(self.directory/'sample-library.json')
+                configured=read_settings(self.directory/SETTINGS)
+                if configured is None:
+                    try:old=read_settings(self.directory/OLD_SETTINGS)
+                    except (OSError,ValueError):old=None
+                    if _drum_shaped(old):configured=old;self._root_pending=dict(old)   # moved to its own file
                 if configured is not None:
                     if (not isinstance(configured,dict) or set(configured)!={'version','root'} or
                         type(configured['version']) is not int or configured['version']!=1 or not isinstance(configured['root'],str)):
@@ -125,7 +138,7 @@ class DrumLibraryService:
             self._memory_future=self._saver.submit(self.memory.write,value)
         if self._root_future is None and self._root_pending is not None:
             value=self._root_pending;self._root_pending=None
-            self._root_future=self._saver.submit(write_settings,self.directory/'sample-library.json',value)
+            self._root_future=self._saver.submit(write_settings,self.directory/SETTINGS,value)
 
     def poll(self):
         if self._closed:return
@@ -169,6 +182,6 @@ class DrumLibraryService:
             # At most one latest pending snapshot per file; ordering prevents an older
             # queued write winning after the final committed edit during shutdown.
             if self._memory_pending is not None:self._saver.submit(self.memory.write,self._memory_pending)
-            if self._root_pending is not None:self._saver.submit(write_settings,self.directory/'sample-library.json',self._root_pending)
+            if self._root_pending is not None:self._saver.submit(write_settings,self.directory/SETTINGS,self._root_pending)
             self._saver.shutdown(wait=True)
         self._closed=True;self._io.shutdown(wait=False,cancel_futures=True)
