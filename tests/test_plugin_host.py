@@ -140,6 +140,17 @@ class LiveTransport(unittest.TestCase):
         self.assertTrue(self.host.loaded['live']); self.assertIsNone(self.host.live_fault)
         self.assertEqual(self.host.live_seq, 5)                 # five blocks went out; the rest waited for the helper
 
+    def test_a_note_off_skipped_while_the_renderer_warms_up_goes_out_with_the_next_block(self):
+        import time
+        self.host.live_warm_until = time.monotonic() + 60
+        for _ in range(5): self.host.send_live([])
+        for _ in range(5): self.packet()
+        self.host.send_live([(3, b'\x80\x40\x00'), (4, b'\x90\x41\x64')])     # skipped: five blocks are unanswered
+        self.assertEqual(self.host.live_seq, 5)
+        self.host.live_reply_seq = self.host.live_seq
+        self.host.send_live([])
+        self.assertEqual(self.packet(), (5, 256, [(0, b'\x80\x40\x00')]))   # the off waited; the unplayed note-on did not
+
     def test_a_renderer_that_stops_answering_turns_live_off_with_a_reason(self):
         revision = self.host.revision
         for _ in range(6): self.host.send_live([])

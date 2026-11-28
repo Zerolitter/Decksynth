@@ -30,6 +30,10 @@ MAX_PLUGINS = 400
 MAX_DEPTH = 4
 LOAD_TIMEOUT = 20.
 WARMUP = 3.                                        # seconds after Live starts in which a late helper is not a fault
+def _is_off(msg):
+    return (msg[0] & 0xF0) == 0x80 or ((msg[0] & 0xF0) == 0x90 and msg[2] == 0) or ((msg[0] & 0xF0) == 0xB0 and msg[1] == 123)
+
+
 MAX_LIVE_EVENTS = 512                              # the helpers' limit per block
 ALL_NOTES_OFF = b'\xb0\x7b\x00'                     # MIDI CC 123, channel 1
 NOTE_NAMES = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')
@@ -110,7 +114,7 @@ class PluginHost:
         self.plugins = []; self.vst2 = 0; self.scanning = False; self.scanned = False
         self.loaded = None; self.busy = None; self.editor = False; self.load_deadline = None
         self.setup = None                              # a running set up: dict(proc, progress)
-        self.take = None; self.error = None; self.live_socket = None; self.live_blocks = deque(maxlen=8); self.live_seq = 0; self.live_reply_seq = 0; self.live_delay_blocks = 0; self.live_fault = None; self.live_reset = False; self.live_warm_until = 0.
+        self.take = None; self.error = None; self.live_socket = None; self.live_blocks = deque(maxlen=8); self.live_seq = 0; self.live_reply_seq = 0; self.live_delay_blocks = 0; self.live_fault = None; self.live_reset = False; self.live_carry = []; self.live_warm_until = 0.
         self.revision = 0; self._scan_result = None
         self._listen = None; self.listening = None
         self.backend = None
@@ -323,11 +327,17 @@ class PluginHost:
         if not self.loaded or not self.loaded.get('live') or self.live_socket is None: return
         # live_blocks is not an in-flight counter (pull_live() may already have mixed a reply); the reader's
         # acknowledged sequence is. More than four blocks without a reply: the renderer cannot keep up.
+        # A note-off that is skipped or cut would leave the plugin holding that note for good (the take never goes
+        # quiet), so those wait in live_carry and go out with the next block.
+        events = self.live_carry + list(events); self.live_carry = []
         if self.live_seq - self.live_reply_seq > 4:
-            if time.monotonic() < self.live_warm_until: return
+            if time.monotonic() < self.live_warm_until:
+                self.live_carry = [(0, m) for _, m in events if _is_off(m)]; return
             self._live_failed('Live renderer fell behind'); return
-        if self.live_reset: events = [(0, ALL_NOTES_OFF)] + list(events); self.live_reset = False
-        events = events[:MAX_LIVE_EVENTS]
+        if self.live_reset: events = [(0, ALL_NOTES_OFF)] + events; self.live_reset = False
+        if len(events) > MAX_LIVE_EVENTS:
+            self.live_carry = [(0, m) for _, m in events[MAX_LIVE_EVENTS:] if _is_off(m)][:MAX_LIVE_EVENTS]
+            events = events[:MAX_LIVE_EVENTS]
         body = b''.join(struct.pack('<H3s', int(at), msg) for at, msg in events)
         try:
             # MSG_DONTWAIT: a full socket means the helper is stuck; that is a fault, never a wait in the audio loop.
