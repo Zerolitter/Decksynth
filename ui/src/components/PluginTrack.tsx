@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppWindow, ArrowLeftRight, Circle, Download, Hand, Library, Music, Plug, RefreshCw, Repeat, SlidersHorizontal, Square, Trash2, X, AudioLines } from 'lucide-react';
 import { deckStore, useDeck } from '../deck-store';
+import { useContextTarget } from './ContextWheel';
 import { useFrame } from '../frame-clock';
 import { CommittedKnob } from './DrumRack';
 import { ValueBox } from './ValueBox';
@@ -207,7 +208,23 @@ function ResampleSheet({ track, name, bars, send, onClose }: { track: number; na
   useEffect(() => { const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); leave.current(); } };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, []);
   useEffect(() => { if (state === 'done') setTrim([0, 1]); }, [state]);
-  const start = () => send('plugin_track', ['resample', track, mode, mode === 'note' ? { note, velocity: 100, hold } : {}]);
+  const start = (secs = hold) => send('plugin_track', ['resample', track, mode, mode === 'note' ? { note, velocity: 100, hold: secs } : {}]);
+  /* One Note: hold Record and the note sounds for as long as your finger is down (a quick tap uses Length). */
+  const [heldMs, setHeldMs] = useState<number | null>(null);
+  const press = useRef<{ at: number; id: number; timer: number } | null>(null);
+  useEffect(() => () => { if (press.current) window.clearInterval(press.current.timer); }, []);
+  const recDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (mode !== 'note' || e.button !== 0 || press.current) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const at = performance.now(); setHeldMs(0);
+    press.current = { at, id: e.pointerId, timer: window.setInterval(() => setHeldMs(performance.now() - at), 100) };
+  };
+  const recUp = (cancel: boolean) => (e: React.PointerEvent<HTMLButtonElement>) => {
+    const p = press.current; if (!p || p.id !== e.pointerId) return;
+    window.clearInterval(p.timer); press.current = null; setHeldMs(null);
+    const ms = performance.now() - p.at;
+    if (!cancel) start(ms >= 400 ? Math.min(30, Math.max(0.1, Math.round(ms / 100) / 10)) : hold);
+  };
   const length = take?.span ? (take.span[1] - take.span[0]) * (trim[1] - trim[0]) : 0;
   const MODES: [typeof mode, string, string, typeof Hand][] = [['loop', 'The loop', 'this track\'s clip, ' + bars + ' bars + tail', Repeat],
     ['play', 'What I play', 'starts on my first note', Hand], ['note', 'One note', 'for a Sampler instrument', Music]];
@@ -224,12 +241,12 @@ function ResampleSheet({ track, name, bars, send, onClose }: { track: number; na
       </div> : null}
       {mode === 'note' && state === 'idle' ? <div className="pt-note-row">
         <ValueBox label="Note" value={note} min={0} max={127} step={1} coarse={12} fine={1} format={noteName} onChange={n => setNote(Math.round(n))} />
-        <ValueBox label="Length" value={hold} min={.1} max={30} step={.5} coarse={5} fine={.1} format={n => (Math.round(n * 10) / 10) + ' s'} onChange={n => setHold(Math.round(n * 10) / 10)} />
+        <ValueBox label="Tap length" value={hold} min={.1} max={30} step={.5} coarse={5} fine={.1} format={n => (Math.round(n * 10) / 10) + ' s'} onChange={n => setHold(Math.round(n * 10) / 10)} />
       </div> : null}
       {take ? <TakeWave take={take} start={trim[0]} end={trim[1]} onTrim={state === 'done' ? (s, e) => setTrim([s, e]) : undefined} />
         : <div className="pt-take-wave empty"><p>{mode === 'loop' ? 'Record plays this track\'s loop from bar 1 through ' + name + ' and keeps its tail.'
           : mode === 'play' ? 'Record arms: the take starts on your first note and ends by itself 2 s after the sound dies. Both hands stay on the keys.'
-          : 'Record plays one note for the Length, then keeps its tail.'}</p></div>}
+          : 'Tap Record to play one note for the Tap length, or hold it to keep the note down as long as you hold; its tail is kept.'}</p></div>}
       {state === 'done' ? <>
         <div className="pt-review-row"><span>peak {dB(take?.peak ?? 0)} dB · stereo · 24-bit</span><i />
           <span>Normalize</span><div className="pt-seg" role="group" aria-label="Normalize">
@@ -247,7 +264,10 @@ function ResampleSheet({ track, name, bars, send, onClose }: { track: number; na
         {state === 'armed' || state === 'recording'
           ? <><button type="button" onClick={() => send('plugin_track', ['take_discard'])}><X size={16} />Cancel</button>
             <button type="button" className="pt-stop" disabled={state !== 'recording'} onClick={() => send('plugin_track', ['resample_stop'])}><Square size={16} />Stop and keep</button></>
-          : <button type="button" className="pt-record" onClick={start}><Circle size={18} />{mode === 'play' ? 'Arm' : 'Record'}</button>}
+          : <button type="button" className="pt-record" data-context-ignore
+            title={mode === 'note' ? 'Tap records the Tap length; hold records for as long as you hold' : undefined}
+            onPointerDown={recDown} onPointerUp={recUp(false)} onPointerCancel={recUp(true)}
+            onClick={e => { if (mode !== 'note' || e.detail === 0) start(); }}><Circle size={18} />{heldMs !== null ? (heldMs / 1000).toFixed(1) + ' s' : mode === 'play' ? 'Arm' : 'Record'}</button>}
       </footer>}
     </div>
   </div>;
@@ -291,9 +311,13 @@ export function PluginTrackPage({ track, trackIndex, bpm, bars, send, onMidi }: 
     : l?.live_fault ? l.live_fault : live ? 'Playing' : 'Starting…';
   const learning = pt?.learning ?? null;
   const pick = (i: number) => { setSlot(i); setQuickOpen(true); };
+  // Touch-hold or right-click the tool rack: its secondary actions in the radial menu.
+  const context = useContextTarget(() => ({ area: 'sound', accent: 'var(--c-plugin)', kind: 'plugin', label: spec.name, caps: {
+    ...(here && !status?.busy ? { open: () => send('plugin', [l?.editor ? 'editor_close' : 'editor']), knobs: () => pick(Math.max(0, spec.quick.findIndex(q => !q))) } : {}),
+    ...(live ? { takeRecord: () => setResample(true) } : {}), swap: () => setSwap(true) } }));
   return <div className="pt-page" style={{ ['--pad-accent' as string]: 'var(--c-plugin)' }}>
     <div className="pt-top">
-      <section className="pt-rack" aria-label="Plugin tools">
+      <section {...context} className="pt-rack" aria-label="Plugin tools">
         <div className="pt-display"><b title={spec.path}>{spec.name}</b><span className={live ? 'ok' : l?.live_fault || (!here && status?.error) ? 'bad' : ''}>{live ? '● ' : ''}{words}</span>
           {here && !live && l?.live_fault ? <button type="button" className="pt-again" onClick={() => send('plugin_track', ['activate', trackIndex])}><RefreshCw size={16} />Start again</button> : null}</div>
         <div className="pt-tools">
