@@ -43,10 +43,10 @@ export function LinkPage({selected,chain:raw,onChange,live,bpm,edit,onEdit,armed
   // The moving dots are drawn on canvases that read the store and the clock on every frame (see ShapePreview), so the
   // page itself does not re-render for them.
   const phaseNow=(i:number)=>{
-    const m=chain.mods[i],phases=deckStore.get().snapshot?.meter?.fx_live?.phases;
+    const m=chain.mods[i],phases=selected<0?undefined:deckStore.get().snapshot?.meter?.fx_live?.phases; // the engine reports live phases for the selected track only, not a bus
     return m.targets.length&&phases?phases[i]:(readPosition().clipBeat/(RATE_BEATS[m.rate]*FEEL_FACTOR[m.feel??'']))%1;
   };
-  const liveNow=(i:number)=>chain.mods[i].targets.length?deckStore.get().snapshot?.meter?.fx_live?.mods?.[i]:undefined;
+  const liveNow=(i:number)=>chain.mods[i].targets.length&&selected>=0?deckStore.get().snapshot?.meter?.fx_live?.mods?.[i]:undefined;
   const phaseOf=phaseNow;
   const isEdit=(k:Source['kind'],i:number)=>edit.kind===k&&edit.index===i;
   const isArmed=(k:Source['kind'],i:number)=>armed?.kind===k&&armed.index===i;

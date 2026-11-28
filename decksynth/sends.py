@@ -251,6 +251,7 @@ class SendBuses:
         for i, fx in enumerate(self.fx):
             if not self._awake(i, n): continue
             left, rin = self._in[i]
+            fx.modulate(beat)  # a bus's macros and mod pads move its knobs like a track's
             dry = self.dry[i]; g = self.level[i]
             if self._stereo:
                 out_l, out_r = fx.process_stereo(list(left), bpm, beat, modulated=True, right=list(rin))
@@ -286,6 +287,7 @@ class SendBuses:
             if not self._awake(i, n): continue
             left, rin = self._cin[i]
             cbus.copy(wl, left, n); cbus.copy(wr, rin, n)
+            fx.modulate(beat)  # a bus's macros and mod pads move its knobs like a track's
             fx.process_buffers(bufs, wl, wr, n, True, bpm, beat, modulated=True)
             c.dsfx_add_return(cbus.addr(bufs.mix), cbus.addr(bufs.mix_r), cbus.addr(wl), cbus.addr(wr),
                               cbus.addr(left), cbus.addr(rin), n, self.dry[i], self.level[i])

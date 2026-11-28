@@ -458,7 +458,9 @@ function App() {
   const [newBus,setNewBus]=useState(false);
   useEffect(()=>{if(fxBus!==null&&fxBus>=buses.length)setFxBus(null);},[fxBus,buses.length]);
   useEffect(()=>setNewBus(false),[page]);
-  const busView=page==='FX'&&fxBus!==null&&!!buses[fxBus];
+  useEffect(()=>{if(page!=='FX'&&page!=='LINK')setFxBus(null);},[page]);
+  useEffect(()=>setArmed(null),[fxBus]); // a source armed on a bus's pads is not one of the track's
+  const busView=(page==='FX'||page==='LINK')&&fxBus!==null&&!!buses[fxBus];
   const makeBus=(name:string,chain:FxChain,from:number[])=>{const i=buses.length;
     command('bus_add',[name,chain]);from.forEach(t=>command('send',[t,i,.3,false]));setNewBus(false);setFxBus(i);};
   // A track card whose time effect a bus already runs offers to move it there: the card turns off and the track's
@@ -614,7 +616,7 @@ function App() {
     </header>
 
     {automationEdit!==undefined&&project&&track?<AutomationEditor key={selected} track={selected} lanes={track.automation??[]} target={automationEdit} beats={project.song?.on?project.song.length*4:project.bars*4} song={!!project.song?.on} playing={snapshot?.playing??false} armed={snapshot?.automation_arm??false} send={command} close={closeAutomation}/>:null}
-    {newBus&&project&&page==='FX'?<NewBusSheet buses={buses} tracks={project.tracks} selected={fxBus===null?selected:null} onMake={makeBus} onClose={()=>setNewBus(false)}/>:null}
+    {newBus&&project&&(page==='FX'||page==='LINK')?<NewBusSheet buses={buses} tracks={project.tracks} selected={fxBus===null?selected:null} onMake={makeBus} onClose={()=>setNewBus(false)}/>:null}
     <div className={'workspace-stage page-'+page.toLowerCase()}>
     {project&&track?<>
       {page!=='SONG'&&<PageBar freeze={snapshot?.freeze} onContext={i=>i===selected?{synth:()=>command('set_device',[i,'synth']),drums:()=>command('set_device',[i,'drum_rack']),mute:()=>command('track',[i,'mute',!track.mute]),presets:()=>{setPage('SOUND');if(track.device==='drum_rack')setKitBrowserTrack(i);else requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('[aria-label="Browse presets"]')?.click());}}:{}} onAdd={()=>command('add_track',null)} onRemove={i=>{command('remove_track',i);setToast('Removed track '+(i+1)+'. Undo brings it back.');}} tracks={project.tracks} selected={busView?-1:selected}
@@ -629,7 +631,7 @@ function App() {
           <InstrumentSwitcher device={track.device??'synth'} onChange={device=>{if(isPreview){setToast('Select devices in the native audio app');return;}setKitBrowserTrack(null);command('set_device',[selected,device]);}}/>
           {/* The kit button sits next to the pads now (16 Nov). */}
           {/* The synth's preset and Save live in the Sound tool rack now (16 Nov). */}
-        </>:page==='FX'?<BusChips buses={buses} tracks={project.tracks} view={busView?fxBus:null} onView={setFxBus} newOpen={newBus} onNew={()=>setNewBus(v=>!v)}/>
+        </>:page==='FX'||page==='LINK'?<BusChips buses={buses} tracks={project.tracks} view={busView?fxBus:null} onView={setFxBus} newOpen={newBus} onNew={()=>setNewBus(v=>!v)}/>
         :page==='PERFORM'?<ArpLive>{view=><PerformTools
           onPanic={()=>command('panic')} arp={project.performance.arp.enabled} paused={!!view?.paused}
           onArp={a=>command('perform_action',[a,null])}/>}</ArpLive>:undefined}/>}
@@ -709,7 +711,7 @@ function App() {
           <BusFeeds bus={bus} index={i} tracks={project.tracks} onSend={(t,v)=>command('send',[t,i,v])}
             onSet={(key,v)=>command('bus_set',[i,key,v])} onRemove={()=>{command('bus_remove',[i]);setFxBus(null);setToast('Removed bus '+BUS_LETTERS[i]+'. Undo brings it back.');}}/>
           <FxCards key={'bus'+i} selected={-1-i} chain={bus.chain} onChange={chain=>command('bus_chain',[i,chain])}
-            onReorder={ids=>command('bus_chain',[i,reorderBus(bus,ids)])} armed={null} autoFold={!settings.noAutoFold} owner="This bus"
+            onReorder={ids=>command('bus_chain',[i,reorderBus(bus,ids)])} armed={armed} source={edit} autoFold={!settings.noAutoFold} owner="This bus"
             playing={snapshot?.playing??false} tracks={project.tracks.map(t=>deviceName(t))}/>
         </div></PanelScope></ContextAreaScope>;})()
       :page==='FX'?<ContextAreaScope area="fx"><PanelScope scope={'track:'+selected}><div className="frame frame-fx with-band" style={{['--clip-tc' as string]:TRACK_COLORS[selected]}}>
@@ -726,7 +728,10 @@ function App() {
             held={b=>clipEntry?.sends?.[String(b)]&&shownK!==null?{letter:'ABCDEFGH'[shownK],base:feedOf(track,b).amount}:null}
             onSend={onTrackSend}/>
       </div></PanelScope></ContextAreaScope>
-      :page==='LINK'?<ContextAreaScope area="fx"><FxLive>{live=><LinkPage key={selected} selected={selected} chain={track.fx} onChange={chain=>command('fx',[selected,chain])}
+      :page==='LINK'?<ContextAreaScope area="fx"><FxLive>{live=>busView
+          ?<LinkPage key={'bus'+fxBus} selected={-1-fxBus!} chain={buses[fxBus!].chain} onChange={chain=>command('bus_chain',[fxBus,chain])}
+            bpm={project.bpm} edit={edit} onEdit={setEdit} armed={armed} onLink={setArmed}/>
+          :<LinkPage key={selected} selected={selected} chain={track.fx} onChange={chain=>command('fx',[selected,chain])}
           live={live} bpm={project.bpm} edit={edit} onEdit={setEdit} armed={armed} onLink={setArmed}/>}</FxLive></ContextAreaScope>
       :<div className="perform-page"><ArpLive>{arpView=><Performance track={track} catalogStatus={snapshot?.pattern_library} onCommand={command} state={project.performance}
           transfer={{clip:clipsOf(project).open[selected],bars:project.bars}}
