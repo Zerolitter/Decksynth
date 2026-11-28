@@ -2075,8 +2075,6 @@ class Engine(MidiImportEngine,PatternCatalogEngine,NoteEditEngine,WorkflowEngine
             self._pan_state[tr]=bufs.pan[0]
         self.send_buses.mix_into_c(bufs,bpm,beat)
         if external is not None:cbus.add_external(mix,mix_r,external,external_at,n)  # a live VST, before the master
-        # Standalone dry sample audition uses the real native audio clock.
-        self._render_sample_preview_into(mix,mix_r,n)
         master=getattr(self,'master',None)
         if master is None:master=self.master=MasterStage(self.rate)
         if not (master.available and self.master_enabled):return None
@@ -2329,7 +2327,7 @@ class Engine(MidiImportEngine,PatternCatalogEngine,NoteEditEngine,WorkflowEngine
             # It never alters a pad, SONG notes, the FX chain, or playback state.
             if not use_c:
                 self.send_buses.mix_into(mix,right,self.project.bpm,abs_start/self.fpb)
-                self._render_sample_preview_into(mix,right,n)
+                if not stereo:self._render_sample_preview_into(mix,right,n)
             # Master: the C stage below; without it (an older library, or the mono render) the old limiter turns
             # the mix down when it would go over 0.9 and lets go over ~40 ms (hard clipping sounds like crackle).
             g=self.limit
@@ -2366,6 +2364,11 @@ class Engine(MidiImportEngine,PatternCatalogEngine,NoteEditEngine,WorkflowEngine
                 x*=g
                 mix[j]=x if -.95<x<.95 else math.tanh(x)
             self.limit=g
+            if stereo and self._sample_preview is not None:
+                # The audition is heard as the file is, in stereo, after the master stage: its glue and limiter
+                # bent a loud take and the mono mid lost its width (28 Nov: library takes sounded flat and clipped).
+                if mastered is None:mastered=list(chain.from_iterable(zip(mix,right)))
+                self._render_sample_preview_after(mastered,n)
             result.extend(mastered if mastered is not None else chain.from_iterable(zip(mix,right)) if stereo else mix)
             if self.playing:self.frame+=n
             self.absolute_frame+=n

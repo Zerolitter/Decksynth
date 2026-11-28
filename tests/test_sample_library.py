@@ -117,6 +117,27 @@ class Browse(unittest.TestCase):
         sample=self.lib.poll();self.assertIsNotNone(sample);self.assertEqual(self.lib.playing,path)
 
 
+
+class Audition(unittest.TestCase):
+    """28 Nov: a plugin take heard from the library sounded flat and clipped: the audition played only the mono mid,
+    through the master's glue and limiter. It now plays the file as it is, in stereo, after the master."""
+    def test_a_stereo_take_is_heard_as_recorded(self):
+        from decksynth.core import Engine
+        from decksynth.plugin_track import write_take
+        from decksynth.samples import SampleCache
+        d=Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree,d,True); R=48000; n=R
+        left=[.89*math.sin(2*math.pi*220*i/R) for i in range(n)]; right=[.89*math.sin(2*math.pi*220*i/R+1.2) for i in range(n)]
+        write_take(d/'take.wav',left,right,R,0,n)
+        e=Engine(R); e.play_sample_preview(SampleCache(R).load(d/'take.wav'))
+        out=[]
+        for _ in range(R//256):out+=e.render_stereo(256)
+        L=out[0::2]; Rr=out[1::2]
+        self.assertLess(max(abs(a-b) for a,b in zip(L,Rr)),2.)
+        self.assertGreater(max(abs(a-b) for a,b in zip(L,Rr)),.5,'left and right differ: it plays in stereo')
+        for i in range(2000,n-2000,97):
+            self.assertAlmostEqual(L[i],left[i]*.34*2.8,delta=1e-3); self.assertAlmostEqual(Rr[i],right[i]*.34*2.8,delta=1e-3)
+        self.assertLess(max(map(abs,out)),1.)
+
 class SaveFromSampler(SamplerTrack,unittest.TestCase):
     def setUp(self):
         super().setUp()

@@ -4,6 +4,9 @@ from pathlib import Path
 from .devices import DEVICE_REGISTRY, device_kind, track_index
 from .drum_rack import DrumRack, new_kit, validate_kit
 from .samples import SampleCache
+from .fx import MasterStage
+
+AUDITION_SECONDS = 30   # long enough for a plugin take; Stop ends it sooner
 
 
 class DrumEngine:
@@ -36,7 +39,7 @@ class DrumEngine:
         sample = self._sample_preview
         if sample is None:return
         pos = self._preview_cursor
-        end = min(sample.frames, self.rate*5)  # no unbounded audition playback
+        end = min(sample.frames, self.rate*AUDITION_SECONDS)  # no unbounded audition playback
         fade = max(1, int(self.rate*.012)); level = getattr(sample, 'gain', .34)
         for i in range(frames):
             if pos >= end:break
@@ -47,6 +50,28 @@ class DrumEngine:
             pos += 1
         self._preview_cursor = pos
         if pos >= end:self._sample_preview = None
+
+    def _render_sample_preview_after(self, out, frames):
+        """The audition on the finished stereo block (interleaved L R), after the master stage, in stereo when the
+        file is: left = mid + side, right = mid - side. Its level is what it had before the master's makeup gain
+        (gain x MasterStage.TRIM, at most 1), so a take sounds as it was recorded."""
+        sample = self._sample_preview
+        if sample is None: return
+        pos = self._preview_cursor
+        end = min(sample.frames, self.rate*AUDITION_SECONDS)
+        fade = max(1, int(self.rate*.012)); level = min(1., getattr(sample, 'gain', .34)*MasterStage.TRIM)
+        data = sample.data; side = getattr(sample, 'side', None)
+        if side is not None and len(side) != sample.frames: side = None
+        for i in range(frames):
+            if pos >= end: break
+            g = level*min(1., pos/max(1, self.rate*.001), (end-pos)/fade)
+            m = data[pos]*g; d = side[pos]*g if side is not None else 0.
+            l = out[2*i] + m + d; r = out[2*i+1] + m - d
+            out[2*i] = l if -1. < l < 1. else (1. if l > 0 else -1.)
+            out[2*i+1] = r if -1. < r < 1. else (1. if r > 0 else -1.)
+            pos += 1
+        self._preview_cursor = pos
+        if pos >= end: self._sample_preview = None
 
     def configure_drums(self):
         self.drum_epoch += 1
