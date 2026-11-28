@@ -109,6 +109,18 @@ class SendsTest(unittest.TestCase):
         self.assertAlmostEqual(rms(out['send']) / rms(out['straight']), 2., places=6)
         self.assertEqual(rms(out['through-muted']), 0.)
 
+    def test_a_bus_macro_moves_the_bus_knobs_it_is_linked_to(self):
+        """A macro or mod pad linked to a knob of a bus's effect moves it (the bus once ignored them)."""
+        out = {}
+        for value in (0., 1.):
+            e = Engine(); chain = chain_with(filter=dict(cutoff=.9, mix=1.))
+            chain['macros'][0]['targets'] = [{'module': 'filter', 'param': 'cutoff', 'depth': -.8}]
+            chain['macros'][0]['value'] = value
+            e.set_bus_chain(0, chain); e.set_send(0, 0, 1., through=True)
+            e.voice_on(0, 60, 100, ('t', 1)); e.master_enabled = False
+            out[value] = render(e, 4096)
+        self.assertGreater(max(abs(x - y) for x, y in zip(out[0.], out[1.])), 1e-3)
+
     def test_through_at_zero_is_silent_and_kept(self):
         e = Engine(); e.set_send(0, 'reverb', 0., through=True)
         self.assertEqual(e.project.tracks[0]['sends'], {'0': {'amount': 0., 'through': True}})
