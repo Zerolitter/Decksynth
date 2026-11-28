@@ -87,8 +87,8 @@ async function main() {
       await size(H);
       await fake({ take: null, learning: null, editor: false, live: true });
       await p.getByRole('tab', { name: 'Sound', exact: true }).click();
-      await p.locator('.pt-page .pt-rail').waitFor();
-      assert.equal(await p.locator('.pt-name').textContent(), 'Massive X');
+      await p.locator('.pt-page .pt-rack').waitFor();
+      assert.equal(await p.locator('.pt-display b').textContent(), 'Massive X');
       assert.equal(await p.getByRole('button', { name: /^Choose$/ }).count(), 0, 'no second Choose: Knobs opens the sheet');
       assert.equal(await p.locator('.page-track-window').count(), 1, 'one window button: the Plugin track with a plugin');
       await targets('.pt-page', H); await targets('.page-bar', H);
@@ -103,7 +103,7 @@ async function main() {
       await p.getByRole('button', { name: 'Hold' }).click();
       // Swap shows the picker and Keep the current one goes back (it blanked the window on 28 Nov)
       await p.getByRole('button', { name: 'Swap plugin' }).click(); await p.locator('.pt-picker').waitFor();
-      await p.getByRole('button', { name: 'Keep the current one' }).click(); await p.locator('.pt-rail').waitFor();
+      await p.getByRole('button', { name: 'Keep the current one' }).click(); await p.locator('.pt-rack').waitFor();
       assert.deepEqual(errors, [], 'no page error after Swap');
       // the Library: browse and hear takes from here
       await p.getByRole('button', { name: 'Sample library' }).click();
@@ -132,7 +132,7 @@ async function main() {
       assert.ok(await p.getByRole('button', { name: 'Bring Massive X window to the front' }).isDisabled(), 'Front needs the VST3 helper');
       await fake({ paged: true }); await p.waitForTimeout(250);
       assert.equal(await p.locator('.page-track-window').count(), 2, 'open: the chip also offers Bring to front');
-      assert.ok(await p.locator('.pt-rail').getByRole('button', { name: 'Bring Massive X window to the front' }).isEnabled());
+      assert.ok(await p.locator('.pt-rack').getByRole('button', { name: 'Bring Massive X window to the front' }).isEnabled());
       await targets('.pt-page', H); await targets('.page-bar', H); await shot('window-open-' + H);
       await fake({ editor: false, paged: false });
       // Knobs: choose knob 7, then Learn
@@ -169,7 +169,7 @@ async function main() {
       // an empty Plugin track is the picker
       await p.evaluate(() => window.deckApi.send('select', 2)); await p.locator('.pt-picker').waitFor();
       await targets('.pt-page', H); await shot('picker-' + H);
-      await p.evaluate(() => window.deckApi.send('select', 1)); await p.locator('.pt-rail').waitFor();
+      await p.evaluate(() => window.deckApi.send('select', 1)); await p.locator('.pt-rack').waitFor();
     }
     // Settings > Plugins: only setup, what was found (and where it plays), and the folders
     await size(718);

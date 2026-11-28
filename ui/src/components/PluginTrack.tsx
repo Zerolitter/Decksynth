@@ -1,7 +1,7 @@
 /* Plugin tracks (27 Nov): a VST3 instrument as a track's device, next to Synth, Drum Rack and Sampler.
-   The page (28 Nov, after Perform's Seq page): the plugin's live Output (a stereo wave on a dB scale and a meter, drawn
-   from the frame clock) with a column of small tools on its right (window, bring to front, Resample, Knobs, Library,
-   Swap), then a bar with the eight quick knobs and the octave, and the keys with Hold and Hide keys on their left.
+   The page (28 Nov): a tool rack (the plugin and its state, then small tools: window, bring to front, Resample, Knobs,
+   Library, Swap) left of the plugin's live Output (a stereo wave on a dB scale and a meter, drawn from the frame clock),
+   then a bar with the eight quick knobs and the octave, and the keys with Hold and Hide keys on their left.
    An empty Plugin track is the plugin picker itself. Resample captures what the plugin plays: the loop, what you
    play, or one note, and you choose where the take goes after it is done. */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -41,7 +41,7 @@ deckStore.subscribe(() => {
 const pos = (v: number) => v <= .001 ? 0 : Math.min(1, (20 * Math.log10(v) + 60) / 60);   // -60 dB..0 dB → 0..1
 
 /** Output: the last ~2 bars of the plugin's own output (L up, R down) and a stereo meter with a clip lamp. */
-function Output({ name, bpm, live, children }: { name: string; bpm: number; live: boolean; children?: ReactNode }) {
+function Output({ name, bpm, live }: { name: string; bpm: number; live: boolean }) {
   const wave = useRef<HTMLCanvasElement>(null), meter = useRef<HTMLCanvasElement>(null), lamp = useRef<HTMLSpanElement>(null), peak = useRef<HTMLElement>(null);
   const bpmRef = useRef(bpm); bpmRef.current = bpm;
   useEffect(() => { if (!live) { ring.l.fill(0); ring.r.fill(0); ring.hold = [0, 0]; } }, [live]);   // no stale wave under "not playing"
@@ -84,7 +84,7 @@ function Output({ name, bpm, live, children }: { name: string; bpm: number; live
     if (peak.current) { const t = dB(Math.max(ring.hold[0], ring.hold[1])); if (peak.current.textContent !== t + ' dB') peak.current.textContent = t + ' dB'; }
   });
   return <section className="pt-out" aria-label={'Output of ' + name}>
-    <header title={'What ' + name + ' plays, before this track\'s FX'}><h2>Output</h2>{children}<i /><span>peak <b ref={peak}>−∞ dB</b></span></header>
+    <header><h2>Output</h2><span>what {name} plays, before this track's FX</span><i /><span>peak <b ref={peak}>−∞ dB</b></span></header>
     <div className="pt-out-body">
       <div className="pt-wave">{!live ? <p className="pt-wave-note">Not playing yet</p> : null}<canvas ref={wave} aria-hidden="true" /><b className="pt-ch l">L</b><b className="pt-ch r">R</b></div>
       <div className="pt-meter"><span ref={lamp} className="pt-clip">CLIP</span><canvas ref={meter} role="img" aria-label="Output level, left and right" /><span className="pt-lr"><b>L</b><b>R</b></span></div>
@@ -354,24 +354,24 @@ export function PluginTrackPage({ track, trackIndex, bpm, bars, send, onMidi, li
       learning={learning?.[0] === trackIndex && learning[1] === i} />)}</div>;
   return <div className="pt-page" style={{ ['--pad-accent' as string]: 'var(--c-plugin)' }}>
     <div className="pt-top">
-      <Output name={spec.name} bpm={bpm} live={live}>
-        <b className="pt-name" title={spec.path}>{spec.name}</b>
-        <span className={'pt-state' + (live ? ' ok' : l?.live_fault || (!here && status?.error) ? ' bad' : '')}>{live ? '● ' : ''}{words}</span>
-        {here && !live && l?.live_fault ? <button type="button" className="pt-again" onClick={() => send('plugin_track', ['activate', trackIndex])}><RefreshCw size={16} />Start again</button> : null}
-      </Output>
-      <div {...context} className="pt-rail" role="toolbar" aria-label="Plugin tools">
-        <button type="button" className={'win' + (editorOpen ? ' on' : '')} aria-pressed={editorOpen} disabled={!here || !!status?.busy}
-          aria-label={(editorOpen ? 'Close ' : 'Open ') + spec.name + ' window'} onClick={() => send('plugin', [l?.editor ? 'editor_close' : 'editor'])}>
-          <AppWindow size={18} /><span>{editorOpen ? 'Close' : 'Window'}</span></button>
-        <button type="button" className="front" disabled={!editorOpen || !l?.paged} aria-label={'Bring ' + spec.name + ' window to the front'}
-          title={!l?.paged ? 'Only the Decksynth VST3 helper can raise the window' : 'Bring the plugin window above Decksynth'}
-          onClick={() => send('plugin', ['editor_front'])}><ArrowUpToLine size={18} /><span>Front</span></button>
-        <button type="button" className={'rec' + (resample ? ' on' : '')} disabled={!live} aria-label="Resample" onClick={() => setResample(true)}><Circle size={18} /><span>Resample</span></button>
-        <button type="button" className={'knobs' + (quickOpen ? ' on' : '')} disabled={!here} aria-label="Quick knobs"
-          onClick={() => quickOpen ? setQuickOpen(false) : pick(Math.max(0, spec.quick.findIndex(q => !q)))}><SlidersHorizontal size={18} /><span>Knobs</span></button>
-        <button type="button" className={'lib' + (libOpen ? ' on' : '')} aria-label="Sample library" onClick={() => setLibOpen(!libOpen)}><Library size={18} /><span>Library</span></button>
-        <button type="button" className="swap" aria-label="Swap plugin" onClick={() => setSwap(true)}><ArrowLeftRight size={18} /><span>Swap</span></button>
-      </div>
+      <section {...context} className="pt-rack" aria-label="Plugin tools">
+        <div className="pt-display"><b title={spec.path}>{spec.name}</b><span className={live ? 'ok' : l?.live_fault || (!here && status?.error) ? 'bad' : ''}>{live ? '● ' : ''}{words}</span>
+          {here && !live && l?.live_fault ? <button type="button" className="pt-again" onClick={() => send('plugin_track', ['activate', trackIndex])}><RefreshCw size={16} />Start again</button> : null}</div>
+        <div className="pt-tools">
+          <button type="button" className={'pt-tool win' + (editorOpen ? ' on' : '')} aria-pressed={editorOpen} disabled={!here || !!status?.busy}
+            aria-label={(editorOpen ? 'Close ' : 'Open ') + spec.name + ' window'} onClick={() => send('plugin', [l?.editor ? 'editor_close' : 'editor'])}>
+            <AppWindow size={18} /><span>{editorOpen ? 'Close' : 'Window'}</span></button>
+          <button type="button" className="pt-tool front" disabled={!editorOpen || !l?.paged} aria-label={'Bring ' + spec.name + ' window to the front'}
+            title={!l?.paged ? 'Only the Decksynth VST3 helper can raise the window' : 'Bring the plugin window above Decksynth'}
+            onClick={() => send('plugin', ['editor_front'])}><ArrowUpToLine size={18} /><span>Front</span></button>
+          <button type="button" className={'pt-tool rec' + (resample ? ' on' : '')} disabled={!live} aria-label="Resample" onClick={() => setResample(true)}><Circle size={18} /><span>Resample</span></button>
+          <button type="button" className={'pt-tool knobs' + (quickOpen ? ' on' : '')} disabled={!here} aria-label="Quick knobs"
+            onClick={() => quickOpen ? setQuickOpen(false) : pick(Math.max(0, spec.quick.findIndex(q => !q)))}><SlidersHorizontal size={18} /><span>Knobs</span></button>
+          <button type="button" className={'pt-tool lib' + (libOpen ? ' on' : '')} aria-label="Sample library" onClick={() => setLibOpen(!libOpen)}><Library size={18} /><span>Library</span></button>
+          <button type="button" className="pt-tool swap" aria-label="Swap plugin" onClick={() => setSwap(true)}><ArrowLeftRight size={18} /><span>Swap</span></button>
+        </div>
+      </section>
+      <Output name={spec.name} bpm={bpm} live={live} />
     </div>
     <Play onMidi={play} base={base} setBase={setBase} hold={hold} setHold={setHold} knobs={knobs} />
     {quickOpen && status ? <QuickSheet track={trackIndex} spec={spec} status={status} send={send} slot={slot} setSlot={setSlot} learning={learning} onClose={() => setQuickOpen(false)} /> : null}

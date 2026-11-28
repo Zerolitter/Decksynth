@@ -5,33 +5,39 @@
 .pt-page button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
 .pt-page button:disabled{cursor:default;opacity:.4}
 .pt-page header>i,.pt-sheet header>i,.pt-sheet footer>i,.pt-sheet .pt-review-row>i{flex:1}
-.pt-top{flex:1 1 auto;min-height:180px;display:flex;gap:8px}
+.pt-top{flex:0 0 296px;display:flex;gap:8px}
 
-/* the tools: a column of small icon buttons right of the Output, sized like Perform's tool rail (28 Nov) */
-.pt-rail{flex:none;display:grid;grid-template-columns:52px 52px;grid-auto-rows:52px;gap:6px;align-content:start;padding:6px;border-radius:var(--ui-r-lg);
-  border:1px solid var(--ui-line-soft);background:var(--ui-well)}
-.pt-rail button{--t:var(--c-plugin);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0;border-radius:9px;
-  border:1px solid color-mix(in srgb,var(--t) 36%,var(--ui-line-soft));background:color-mix(in srgb,var(--t) 9%,var(--ui-surface))}
-.pt-rail button svg{color:var(--t)}
-.pt-rail button span{font-size:9.5px;font-weight:800;line-height:1;color:color-mix(in srgb,var(--t) 55%,var(--ui-text-1))}
-.pt-rail button.rec{--t:var(--ui-rec)}
-.pt-rail button.knobs{--t:var(--ui-accent-strong)}
-.pt-rail button.lib{--t:var(--ui-accent)}
-.pt-rail button.swap{--t:var(--ui-text-3)}
-.pt-rail button:hover:not(:disabled){background:color-mix(in srgb,var(--t) 18%,var(--ui-surface))}
-.pt-rail button.on{background:var(--t);border-color:var(--t)}
-.pt-rail button.on svg,.pt-rail button.on span{color:var(--ui-black)}
-.pt-out>header .pt-name{font-size:13px;font-weight:800;color:var(--ui-text-hi);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:280px}
-.pt-out>header .pt-state{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.pt-out>header .pt-state.ok{color:var(--ui-play)}
-.pt-out>header .pt-state.bad{color:var(--ui-warn)}
-.pt-out>header .pt-again{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 10px;border-radius:var(--ui-r-md);border:1px solid var(--ui-warn);
-  background:color-mix(in srgb,var(--ui-warn) 14%,var(--ui-black));color:var(--ui-text-hi);font-weight:700;font-size:12.5px;flex:none}
+/* the tool rack, left of the Output as before: the plugin's name and state, then its tools as small icon buttons in
+   one panel, like the Sampler's tool grid (28 Nov: the Output keeps its size and its place on the right) */
+.pt-rack{flex:0 0 300px;display:flex;flex-direction:column;gap:10px;padding:14px 16px 12px;border:1px solid var(--ui-line);border-radius:var(--ui-r-lg);
+  background:radial-gradient(circle at 8px 8px,var(--ui-text-faint) 0 1.6px,var(--ui-line-soft) 2.1px,transparent 2.8px),
+    radial-gradient(circle at calc(100% - 8px) 8px,var(--ui-text-faint) 0 1.6px,var(--ui-line-soft) 2.1px,transparent 2.8px),
+    radial-gradient(circle at 8px calc(100% - 8px),var(--ui-text-faint) 0 1.6px,var(--ui-line-soft) 2.1px,transparent 2.8px),
+    radial-gradient(circle at calc(100% - 8px) calc(100% - 8px),var(--ui-text-faint) 0 1.6px,var(--ui-line-soft) 2.1px,transparent 2.8px),
+    repeating-linear-gradient(90deg,var(--ui-surface) 0 2px,var(--ui-well) 2px 4px)}
+.pt-display{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:8px 12px;border-radius:var(--ui-r-md);background:var(--ui-black);border:1px solid var(--ui-line-soft);box-shadow:inset 0 2px 6px var(--ui-black-pure)}
+.pt-display b{font-size:16px;font-weight:800;color:var(--c-plugin);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt-display span{font-size:11.5px;font-weight:700;color:var(--ui-text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt-display span.ok{color:var(--ui-play)}
+.pt-display span.bad{color:var(--ui-warn)}
+.pt-display .pt-again{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;margin-top:6px;border-radius:var(--ui-r-md);border:1px solid var(--ui-warn);background:color-mix(in srgb,var(--ui-warn) 14%,var(--ui-black));color:var(--ui-text-hi);font-weight:700;font-size:13px}
+.pt-tools{flex:none;display:grid;grid-template-columns:repeat(3,1fr);grid-auto-rows:52px;gap:6px}
+.pt-tool{--t:var(--c-plugin);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:0;border-radius:9px;
+  border:1px solid color-mix(in srgb,var(--t) 36%,var(--ui-line-soft));background:color-mix(in srgb,var(--t) 9%,var(--ui-black))}
+.pt-tool svg{color:var(--t)}
+.pt-tool span{font-size:10px;font-weight:800;line-height:1;color:color-mix(in srgb,var(--t) 55%,var(--ui-text-1))}
+.pt-tool.rec{--t:var(--ui-rec)}
+.pt-tool.knobs{--t:var(--ui-accent-strong)}
+.pt-tool.lib{--t:var(--ui-accent)}
+.pt-tool.swap{--t:var(--ui-text-3)}
+.pt-tool:hover:not(:disabled){background:color-mix(in srgb,var(--t) 18%,var(--ui-black))}
+.pt-tool.on{background:var(--t);border-color:var(--t)}
+.pt-tool.on svg,.pt-tool.on span{color:var(--ui-black)}
 
 /* the Output: the plugin's own stereo wave and meter */
 .pt-out{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;border-radius:var(--ui-r-lg);border:1px solid color-mix(in srgb,var(--c-plugin) 50%,var(--ui-line));
   background:color-mix(in srgb,var(--c-plugin) 4%,var(--ui-surface));overflow:hidden}
-.pt-out>header{display:flex;align-items:center;gap:10px;height:48px;flex:none;padding:0 8px 0 14px;font-size:12px;color:var(--ui-text-3);font-variant-numeric:tabular-nums}
+.pt-out>header{display:flex;align-items:center;gap:10px;height:40px;flex:none;padding:0 8px 0 14px;font-size:12px;color:var(--ui-text-3);font-variant-numeric:tabular-nums}
 .pt-out>header{border-bottom:1px solid var(--ui-line-soft)}
 .pt-out>header h2{font-size:12.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--c-plugin);font-weight:800}
 .pt-out>header b{color:var(--ui-text-1)}
@@ -49,7 +55,7 @@
 .pt-lr{display:flex;gap:13px;font:700 9.5px ui-monospace,monospace;color:var(--ui-text-dim)}
 
 /* Play: the bar (quick knobs, octave) over the keys, with Hold and Hide keys on the keys' left like Perform (28 Nov) */
-.pt-play{flex:none;display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:var(--ui-r-lg);border:1px solid var(--ui-line);background:var(--ui-surface)}
+.pt-play{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:6px;padding:6px;border-radius:var(--ui-r-lg);border:1px solid var(--ui-line);background:var(--ui-surface)}
 .pt-bar{display:flex;align-items:center;gap:8px;min-height:52px;padding:0 4px;border-radius:9px;background:var(--ui-well);border:1px solid var(--ui-line-soft)}
 .pt-bar>i{flex:1}
 .pt-knobs{display:flex;gap:6px;min-width:0}
@@ -71,7 +77,7 @@
 .pt-oct{flex:none;display:flex;align-items:center;gap:4px;padding:0 2px;border-radius:7px;background:var(--ui-black);border:1px solid var(--ui-line-soft);font-size:12px;font-variant-numeric:tabular-nums;color:var(--ui-text-2)}
 .pt-oct button{width:44px;height:44px;border:0;border-radius:5px;background:none;color:var(--ui-text-2);font-size:18px}
 .pt-oct span{min-width:58px;text-align:center}
-.pt-keys-row{display:flex;gap:6px;height:170px}
+.pt-keys-row{flex:1;min-height:150px;display:flex;gap:6px}
 .pt-side{flex:none;display:flex;flex-direction:column;justify-content:center;gap:6px;width:56px}
 .pt-bar .pt-side{flex-direction:row;width:auto}
 .pt-side-btn{display:flex;align-items:center;justify-content:center;min-width:52px;min-height:48px;padding:0 6px;border-radius:9px;border:1px solid var(--ui-line);
