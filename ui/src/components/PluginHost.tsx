@@ -1,6 +1,6 @@
 /* Settings > Plugins (27 Nov): only the host itself now. Plugins are played on a Plugin track (the Sound page), so
    Settings sets up the helper, lists what was found (and which track plays it) and where Decksynth looks. */
-import { Download, Plug, RefreshCw } from 'lucide-react';
+import { Plug, RefreshCw } from 'lucide-react';
 import { useDeck } from '../deck-store';
 import type { PluginStatus } from '../types';
 
@@ -12,12 +12,11 @@ export function usePlugins(): PluginStatus | null {
   return useDeck(r => r.snapshot?.plugins ?? null);
 }
 
-/** Host set up: ready, being set up (with progress), or a button that fetches the libraries. */
+/** The plugin helper (the JUCE VST3 host): ready, or how to build it. */
 export function PluginSetup({ status, send }: { status: PluginStatus | null; send: Send }) {
   if (!status) return <p className="sv-status" role="status">The engine is not connected.</p>;
-  if (status.setup === 'installing') return <p className="sv-status" role="status">Setting up… {Math.round((status.progress ?? 0) * 100)} %</p>;
-  if (status.setup === 'ready') return <p className="sv-status" role="status">Ready{status.version ? ' · pedalboard ' + status.version : ''}</p>;
-  return <button type="button" className="sv-btn" onClick={() => send('plugin', ['setup'])}><Download size={16} /> Set up</button>;
+  if (status.setup === 'ready') return <p className="sv-status" role="status">Ready{status.native_version ? ' · ' + status.native_version : ''}</p>;
+  return <p className="sv-status" role="status">The plugin helper is not installed. Build it with tools/build-vst3-host.sh.</p>;
 }
 
 /** The plugins found, read only: a Plugin track chooses one. The one playing says on which track. */
@@ -28,7 +27,7 @@ export function PluginList({ status }: { status: PluginStatus }) {
   const l = status.loaded;
   return <ul className="sv-plug-found" aria-label="Plugins found">
     {list.map(p => { const on = l?.path === p.path && l.track != null;
-      return <li key={p.path} className={on ? 'on' : ''}><span>{p.name}<small>{p.windows ? 'Windows plugin through yabridge' + (status.native_ready ? '' : ' · needs the VST3 helper') : 'Linux VST3'}</small></span>
+      return <li key={p.path} className={on ? 'on' : ''}><span>{p.name}<small>{p.windows ? 'Windows plugin through yabridge' : 'Linux VST3'}</small></span>
         {on ? <em><Plug size={14} /> on track {(l!.track as number) + 1}</em> : null}</li>; })}
   </ul>;
 }

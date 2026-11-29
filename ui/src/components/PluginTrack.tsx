@@ -295,8 +295,8 @@ function SwapList({ status, send, track, current, onDone }: { status: PluginStat
         <button type="button" aria-label="More plugins" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}><ChevronRight size={16} /></button></> : null}
       <button type="button" onClick={onDone}><X size={16} />Cancel</button></header>
     {!status?.scanned ? <p>Looking for plugins…</p> : !all.length ? <p>No other VST3 plugin found</p>
-      : shown.map(p => { const blocked = p.windows && !status.native_ready;
-        return <button key={p.path} type="button" className="pt-swap-row" disabled={blocked || !!status.busy} title={p.path}
+      : shown.map(p => {
+        return <button key={p.path} type="button" className="pt-swap-row" disabled={!!status.busy} title={p.path}
           onClick={() => { send('plugin_track', ['choose', track, p.path]); onDone(); }}><Plug size={16} /><b>{p.name}</b>
           <small>{p.windows ? 'Windows' : 'Linux'}</small></button>; })}
   </div>;
@@ -309,13 +309,13 @@ function Picker({ status, send, track, onBack }: { status: PluginStatus | null; 
   return <section className="pt-picker" aria-label="Choose a plugin">
     <header><h3>Choose an instrument plugin for track {track + 1}</h3><i />{onBack ? <button type="button" onClick={onBack}><X size={16} />Keep the current one</button> : null}</header>
     {!status ? <p>The engine is not connected.</p>
-      : !ready ? <div className="pt-setup"><p>Plugins run in a helper of their own, so a plugin can never stop the sound. Set up fetches pedalboard and numpy (about 21 MB) into Decksynth's data folder once.</p><PluginSetup status={status} send={send} /></div>
+      : !ready ? <div className="pt-setup"><p>Plugins run in a helper of their own, so a plugin can never stop the sound.</p><PluginSetup status={status} send={send} /></div>
       : !status.scanned ? <p>Looking for plugins…</p>
       : !status.plugins.length ? <p>No VST3 plugins found{status.vst2 ? ' (' + status.vst2 + ' VST2: Decksynth hosts VST3 only)' : ''}. Windows plugins show up after yabridgectl sync.</p>
-      : <div className="pt-grid">{status.plugins.map(p => { const blocked = p.windows && !status.native_ready;
-        return <button key={p.path} type="button" disabled={blocked || !!status.busy} title={blocked ? 'Windows plugins need the Decksynth VST3 helper' : p.path}
+      : <div className="pt-grid">{status.plugins.map(p => {
+        return <button key={p.path} type="button" disabled={!!status.busy} title={p.path}
           onClick={() => send('plugin_track', ['choose', track, p.path])}><Plug size={24} /><span><b>{p.name}</b>
-            <small>{p.windows ? 'Windows plugin through yabridge' : 'Linux VST3'}{blocked ? ' · needs the VST3 helper' : ''}</small></span></button>; })}</div>}
+            <small>{p.windows ? 'Windows plugin through yabridge' : 'Linux VST3'}</small></span></button>; })}</div>}
     <footer><span><Download size={15} />{status?.plugins.length ?? 0} plugins in ~/.vst3, ~/.vst3/yabridge, /usr/lib/vst3 and VST3_PATH</span><i />
       <button type="button" disabled={!ready || status?.scanning} onClick={() => send('plugin', ['scan'])}><RefreshCw size={16} />{status?.scanning ? 'Looking…' : 'Look again'}</button></footer>
   </section>;

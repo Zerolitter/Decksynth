@@ -1,8 +1,6 @@
 """VST3 plugins (27 Nov): finding plugins, the helper process, parameters, the plugin window, takes, and what the
-backend does with a take. The helper runs for real against a stand-in pedalboard (tests/fake_pedalboard).
-
-The helper needs numpy. Where it is not installed, the end-to-end tests skip; set DECKSYNTH_TEST_NUMPY_PATH to a
-folder that holds numpy to run them anyway."""
+backend does with a take. The helper is a stand-in for the JUCE VST3 host (tests/fake_vst3_host.py) that speaks the
+same protocol, so these tests need no JUCE and no real plugin."""
 import os
 import shutil
 import socket
@@ -21,14 +19,7 @@ from decksynth.core import Engine
 from decksynth.plugin_host import PluginHost, friendly, note_name, scan
 from decksynth.sample_library import SampleLibrary
 
-FAKE = str(Path(__file__).with_name('fake_pedalboard'))
 FAKE_NATIVE = str(Path(__file__).with_name('fake_vst3_host.py'))
-NUMPY = os.environ.get('DECKSYNTH_TEST_NUMPY_PATH', '')
-try:
-    import numpy  # noqa: F401
-    HAVE_NUMPY = True
-except ImportError:
-    HAVE_NUMPY = bool(NUMPY and Path(NUMPY, 'numpy').is_dir())
 R = 48000
 
 
@@ -233,30 +224,23 @@ class Finding(unittest.TestCase):
         self.assertIn('yabridge is not installed', friendly('x', ["[error] Could not find 'libyabridge-vst3.so'"], 'Massive'))
         self.assertIn('not a Linux VST3', friendly('Unable to scan plugin /x: unsupported plugin format', [], 'X'))
 
-    def test_without_the_libraries_it_asks_for_set_up(self):
-        old = os.environ.pop('DECKSYNTH_PLUGIN_PATH', None)
-        try:
-            host = PluginHost(self.dir, R)
-            self.assertEqual(host.status()['setup'], 'missing')
-            host.plugins = [dict(path='/x.vst3', name='X', windows=False)]
-            with self.assertRaisesRegex(ValueError, 'Set up plugin hosting first'): host.load('/x.vst3')
-        finally:
-            if old is not None: os.environ['DECKSYNTH_PLUGIN_PATH'] = old
+    def test_without_the_helper_it_says_how_to_build_it(self):
+        host = PluginHost(self.dir, R, vst3_host=[str(self.dir / 'no-such-helper')])
+        self.assertEqual(host.status()['setup'], 'missing')
+        host.plugins = [dict(path='/x.vst3', name='X', windows=False)]
+        with self.assertRaisesRegex(ValueError, 'build-vst3-host'): host.load('/x.vst3')
+        self.assertIsNone(host.busy)
 
 
 class HelperBase:
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp()); self.events = []
-        self.old = os.environ.get('DECKSYNTH_PLUGIN_PATH')
-        os.environ['DECKSYNTH_PLUGIN_PATH'] = FAKE + (':' + NUMPY if NUMPY else '')
-        self.host = PluginHost(self.dir / 'data', R)
+        self.host = PluginHost(self.dir / 'data', R, vst3_host=[sys.executable, FAKE_NATIVE])
         for name in ('Fake synth.vst3', 'Fake gain.vst3', 'broken.vst3', 'crash.vst3', 'yabridge-thing.vst3'): bundle(self.dir / 'plugins', name)
         self.host.plugins, _ = scan([str(self.dir / 'plugins')], [])
 
     def tearDown(self):
         self.host.close(); shutil.rmtree(self.dir, ignore_errors=True)
-        if self.old is None: os.environ.pop('DECKSYNTH_PLUGIN_PATH', None)
-        else: os.environ['DECKSYNTH_PLUGIN_PATH'] = self.old
 
     def path(self, name): return next(p['path'] for p in self.host.plugins if p['name'] == name)
 
@@ -270,44 +254,27 @@ class HelperBase:
 
     def load(self, name):
         self.host.load(self.path(name)); self.assertEqual(self.host.status()['busy'], 'loading')
-        self.wait(lambda: self.host.busy is None)
+        self.wait(lambda: self.host.busy is None); self.host.live_delay_blocks = 0   # the real helper's few blocks of playout delay would need more blocks than these tests send
         return [e['plugin_params'] for e in self.events if 'plugin_params' in e][-1]['params']
 
 
-@unittest.skipUnless(HAVE_NUMPY, 'the plugin helper needs numpy')
 class Helper(HelperBase, unittest.TestCase):
-    def test_windows_vst3_uses_the_native_helper_without_pedalboard(self):
-        saved = os.environ.pop('DECKSYNTH_PLUGIN_PATH')
-        native = PluginHost(self.dir / 'native-data', R, vst3_host=[sys.executable, FAKE_NATIVE])
-        try:
-            path = str(bundle(self.dir / 'plugins', 'Windows synth.vst3', windows=True))
-            native.plugins, _ = scan([str(self.dir / 'plugins')], [])
-            native.load(path)
-            events = []
-            end = time.monotonic() + 3
-            while time.monotonic() < end and native.busy:
-                events.extend(native.poll()); time.sleep(.01)
-            self.assertIsNone(native.busy)
-            self.assertEqual(native.status()['setup'], 'missing')
-            self.assertEqual(native.native_version, 'fake-juce-1.0')
-            self.assertEqual(native.loaded['name'], 'Fake Windows Synth')
-            page = next(event['plugin_params'] for event in events if 'plugin_params' in event)
-            self.assertEqual((page['params'][0]['name'], page['parameter_count']), ('Gain', 3773))
-            native.request_params(query='drive')
-            end = time.monotonic() + 3
-            while time.monotonic() < end and not any('plugin_params' in event and event['plugin_params'].get('parameter_count') == 1 for event in events):
-                events.extend(native.poll()); time.sleep(.01)
-            search = next(event['plugin_params'] for event in events if event.get('plugin_params', {}).get('parameter_count') == 1)
-            self.assertEqual(search['params'][0]['name'], 'Drive')
-            # < and > on the page step through the plugin's own presets, wrapping round
-            self.assertEqual((native.loaded['programs'], native.loaded['program_name']), (3, 'Init'))
-            for step, name in ((-1, 'Bass'), (1, 'Init'), (1, 'Wide Pad')):
-                native.step_program(step); end = time.monotonic() + 3
-                while time.monotonic() < end and native.pending: native.poll(); time.sleep(.01)
-                self.assertEqual(native.status()['loaded']['program_name'], name)
-        finally:
-            native.close()
-            os.environ['DECKSYNTH_PLUGIN_PATH'] = saved
+    def test_parameter_pages_and_the_plugins_own_presets(self):
+        path = str(bundle(self.dir / 'plugins', 'Windows synth.vst3', windows=True))
+        self.host.plugins, _ = scan([str(self.dir / 'plugins')], [])
+        self.host.load(path); self.wait(lambda: self.host.busy is None)
+        self.assertEqual(self.host.native_version, 'fake-juce-1.0')
+        page = [e['plugin_params'] for e in self.events if 'plugin_params' in e][-1]
+        self.assertEqual((page['params'][0]['name'], page['parameter_count']), ('Gain', 3))
+        self.events.clear(); self.host.request_params(query='drive')
+        self.wait(lambda: any('plugin_params' in e for e in self.events))
+        search = next(e['plugin_params'] for e in self.events if 'plugin_params' in e)
+        self.assertEqual((search['params'][0]['name'], search['parameter_count']), ('Drive', 1))
+        # < and > on the page step through the plugin's own presets, wrapping round
+        self.assertEqual((self.host.loaded['programs'], self.host.loaded['program_name']), (3, 'Init'))
+        for step, name in ((-1, 'Bass'), (1, 'Init'), (1, 'Wide Pad')):
+            self.host.step_program(step); self.wait(lambda: not self.host.pending)
+            self.assertEqual(self.host.status()['loaded']['program_name'], name)
 
     def test_load_lists_the_plugins_own_parameters_with_their_controls(self):
         params = self.load('Fake synth')
@@ -316,7 +283,7 @@ class Helper(HelperBase, unittest.TestCase):
         self.assertEqual([p['kind'] for p in params], ['value', 'options', 'switch'])
         self.assertEqual(params[1]['options'], ['Soft', 'Warm', 'Hard'])
         self.assertEqual(params[0]['text'], '50 %')
-        self.assertTrue(self.host.status()['setup'] == 'ready' and self.host.version == 'fake-1.0')
+        self.assertTrue(self.host.status()['setup'] == 'ready' and self.host.native_version == 'fake-juce-1.0')
 
     def test_turning_a_parameter_answers_with_the_plugins_own_text(self):
         self.load('Fake synth'); self.events.clear()
@@ -382,7 +349,6 @@ class Helper(HelperBase, unittest.TestCase):
         self.load('Fake synth'); self.assertEqual(self.host.loaded['name'], 'Fake Synth')   # and the next one loads
 
 
-@unittest.skipUnless(HAVE_NUMPY, 'the plugin helper needs numpy')
 class LiveHelper(HelperBase, unittest.TestCase):
     def test_consumed_live_reply_does_not_count_as_a_renderer_backlog(self):
         self.load('Fake synth'); self.host.set_live(True)
@@ -421,27 +387,16 @@ class LiveHelper(HelperBase, unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'instrument'):
             self.host.set_live(True)
 
-    def test_native_live_rejection_returns_the_button_to_off_and_reports_why(self):
+    def test_a_helper_that_rejects_live_returns_the_button_to_off_and_reports_why(self):
         old = os.environ.get('FAKE_NATIVE_REJECT_LIVE')
         os.environ['FAKE_NATIVE_REJECT_LIVE'] = '1'
-        native = PluginHost(self.dir / 'native-live-data', R, vst3_host=[sys.executable, FAKE_NATIVE])
         try:
-            path = str(bundle(self.dir / 'plugins', 'Rejected Windows synth.vst3', windows=True))
-            native.plugins, _ = scan([str(self.dir / 'plugins')], [])
-            native.load(path)
-            deadline = time.monotonic() + 3
-            while time.monotonic() < deadline and native.loaded is None:
-                native.poll(); time.sleep(.01)
-            self.assertIsNotNone(native.loaded)
-            native.set_live(True)
-            deadline = time.monotonic() + 3; events = []
-            while time.monotonic() < deadline and native.loaded.get('live'):
-                events.extend(native.poll()); time.sleep(.01)
-            self.assertFalse(native.loaded['live'])
-            self.assertIn('Live audio transport is unavailable', native.error)
-            self.assertTrue(any('error' in event for event in events))
+            self.load('Fake synth'); self.events.clear()
+            self.host.set_live(True)
+            self.wait(lambda: not self.host.loaded.get('live'))
+            self.assertIn('Live audio transport is unavailable', self.host.error)
+            self.assertTrue(any('error' in event for event in self.events))
         finally:
-            native.close()
             if old is None: os.environ.pop('FAKE_NATIVE_REJECT_LIVE', None)
             else: os.environ['FAKE_NATIVE_REJECT_LIVE'] = old
 
@@ -465,7 +420,6 @@ class LiveHelper(HelperBase, unittest.TestCase):
         self.assertIn('timed out', self.host.error)
 
 
-@unittest.skipUnless(HAVE_NUMPY, 'the plugin helper needs numpy')
 class Backend(HelperBase, unittest.TestCase):
     """The backend's side: a take lands in the library and on a Sampler track."""
     def setUp(self):

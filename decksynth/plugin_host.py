@@ -1,12 +1,13 @@
-"""VST3 plugins in Decksynth (27 Nov): find plugins, load one into the plugin helper (plugin_worker.py, its own
+"""VST3 plugins in Decksynth (27 Nov): find plugins, load one into the plugin helper (the JUCE VST3 host, its own
 process), turn its parameters, open its own window, and record what it plays as a sample.
 
 Everything here runs between audio blocks and stays small: the helper process does the plugin work, two reader
 threads only move lines from its pipes, and folder scans run in a thread (file I/O only). poll() hands the backend
 what came back: messages for the screen and finished takes to load into a Sampler.
 
-Windows plugins work when yabridge has made a Linux VST3 for them (in ~/.vst3/yabridge) and yabridge itself is
-installed where Decksynth runs. VST2 plugins are listed but not hosted (pedalboard hosts VST3 only on Linux)."""
+The plugin helper is the JUCE VST3 host (decksynth/native/vst3_host, built by tools/build-vst3-host.sh). Windows
+plugins work when yabridge has made a Linux VST3 for them (in ~/.vst3/yabridge) and yabridge itself is installed
+where Decksynth runs. VST2 plugins are listed but not hosted."""
 import hashlib
 import json
 import os
@@ -22,8 +23,6 @@ from array import array
 from collections import deque
 from pathlib import Path
 
-WORKER = Path(__file__).with_name('plugin_worker.py')
-SETUP = Path(__file__).with_name('plugin_setup.py')
 VST3_HOST = Path(__file__).with_name('native') / 'prebuilt' / 'decksynth_vst3_host'
 DEV_VST3_HOST = Path(__file__).parent.parent / '.tools' / 'vst3-host-bin' / 'decksynth_vst3_host'
 MAX_PLUGINS = 400
@@ -110,29 +109,22 @@ def friendly(error, log, plugin=None):
 
 
 class PluginHost:
-    def __init__(self, directory, rate, python=None, vst3_host=None):
+    def __init__(self, directory, rate, vst3_host=None):
         self.folder = Path(directory) / 'plugin-host' if directory else None
         self.rate = int(rate)
-        self.python = os.environ.get('DECKSYNTH_PLUGIN_PYTHON') or python or sys.executable
         self.vst3_host = vst3_host
-        self.lib = os.environ.get('DECKSYNTH_PLUGIN_PATH') or (str(self.folder / ('cp%d%d' % sys.version_info[:2])) if self.folder else '')
         self.proc = None; self.lines = queue.Queue(); self.log = deque(maxlen=40)
         self.next_id = 1; self.pending = {}
-        self.ready = None; self.version = None; self.native_version = None  # None: the helper has not answered yet
+        self.ready = None; self.native_version = None  # None: the helper has not answered yet
         self.plugins = []; self.vst2 = 0; self.scanning = False; self.scanned = False
         self.loaded = None; self.busy = None; self.editor = False; self.load_deadline = None
-        self.setup = None                              # a running set up: dict(proc, progress)
         self.take = None; self.error = None; self.live_socket = None; self.live_blocks = deque(maxlen=8); self.live_seq = 0; self.live_reply_seq = 0; self.live_delay_blocks = 0; self.live_fault = None; self.live_reset = False; self.live_carry = []; self.live_warm_until = 0.; self.live_sounding = set()
         self.revision = 0; self._scan_result = None
         self._listen = None; self.listening = None
-        self.backend = None
 
     # -- status ---------------------------------------------------------------------------------
-    def installed(self):
-        return bool(os.environ.get('DECKSYNTH_PLUGIN_PATH')) or bool(self.lib and Path(self.lib, 'pedalboard').is_dir())
-
     def _vst3_host_command(self):
-        """The separate JUCE host for Windows VST3s, never needed for native Linux plugins."""
+        """The JUCE VST3 host: it hosts every plugin, Linux ones and Windows ones (through yabridge)."""
         if self.vst3_host is not None:
             return list(self.vst3_host)
         configured = os.environ.get('DECKSYNTH_VST3_HOST')
@@ -147,9 +139,8 @@ class PluginHost:
         return bool(command and Path(command[0]).is_file() and os.access(command[0], os.X_OK))
 
     def status(self):
-        setup = 'installing' if self.setup else 'ready' if self.installed() and self.ready is not False else 'missing'
-        return dict(setup=setup, progress=round(self.setup['progress'], 3) if self.setup else None, version=self.version,
-                    native_ready=self.native_ready(), native_version=self.native_version,
+        setup = 'ready' if self.native_ready() and self.ready is not False else 'missing'
+        return dict(setup=setup, native_ready=self.native_ready(), native_version=self.native_version,
                     plugins=self.plugins, vst2=self.vst2, scanning=self.scanning, scanned=self.scanned,
                     loaded=dict(self.loaded, editor=self.editor, live=bool(self.loaded and self.loaded.get('live')), live_fault=self.live_fault) if self.loaded else None, busy=self.busy,
                     take=self.take, error=self.error, listening=self.listening, revision=self.revision)
@@ -164,17 +155,6 @@ class PluginHost:
             except Exception: self._scan_result = ([], 0)
         threading.Thread(target=work, name='plugin-scan', daemon=True).start()
 
-    # -- set up ---------------------------------------------------------------------------------
-    def start_setup(self):
-        if self.folder is None: raise ValueError('Decksynth has no data folder to keep the plugin libraries in')
-        if self.setup: raise ValueError('Plugin hosting is already being set up')
-        self.folder.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.Popen([sys.executable, '-I', str(SETUP), str(self.folder)], stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
-        self.setup = dict(proc=proc, progress=0., lines=queue.Queue())
-        threading.Thread(target=self._pump, args=(proc.stdout, self.setup['lines']), name='plugin-setup', daemon=True).start()
-        self.error = None
-
     # -- the helper process ---------------------------------------------------------------------
     @staticmethod
     def _pump(stream, sink, also=None):
@@ -185,23 +165,17 @@ class PluginHost:
         except (OSError, ValueError): pass
         sink.put(None)
 
-    def _start(self, backend=None):
+    def _start(self):
         if self.proc is not None and self.proc.poll() is None: return
-        backend = backend or self.backend or 'pedalboard'
         env = dict(os.environ)
-        if backend == 'juce':
-            command = self._vst3_host_command()
-            if not command or not self.native_ready():
-                raise ValueError('The native VST3 host is unavailable; install the Decksynth JUCE helper to use Windows plugins through yabridge')
-        else:
-            if not self.installed(): raise ValueError('Set up plugin hosting first')
-            command = [self.python, '-u', str(WORKER)]
-            env.update(PYTHONPATH=self.lib, PYTHONNOUSERSITE='1')
+        command = self._vst3_host_command()
+        if not command or not self.native_ready():
+            raise ValueError('The plugin helper is not installed: build it with tools/build-vst3-host.sh')
         parent,child=socket.socketpair(); child.set_inheritable(True); env['DECKSYNTH_LIVE_FD']=str(child.fileno())
         self.proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, text=True, env=env, start_new_session=True, bufsize=1, pass_fds=(child.fileno(),))
         child.close(); self.live_socket = parent; self.live_blocks.clear(); self.live_fault = None
-        self.live_seq = 0; self.live_reply_seq = 0; self.live_delay_blocks = 3 if backend == 'juce' else 0
+        self.live_seq = 0; self.live_reply_seq = 0; self.live_delay_blocks = 3
         self.lines = queue.Queue(); self.log.clear(); self.ready = None
         threading.Thread(target=self._pump, args=(self.proc.stdout, self.lines), name='plugin-out', daemon=True).start()
         threading.Thread(target=self._pump, args=(self.proc.stderr, queue.Queue(), self.log), name='plugin-log', daemon=True).start()
@@ -240,8 +214,8 @@ class PluginHost:
         if self.loaded: self.loaded['live'] = False
         self.revision += 1
 
-    def _send(self, cmd, ctx=None, backend=None, **fields):
-        self._start(backend)
+    def _send(self, cmd, ctx=None, **fields):
+        self._start()
         rid = self.next_id; self.next_id += 1
         self.pending[rid] = (cmd, ctx or {})
         try:
@@ -259,7 +233,7 @@ class PluginHost:
             except OSError: pass
             sock.close()
         self.proc = None; self.pending.clear(); self.loaded = None; self.busy = None; self.editor = False
-        self.live_blocks.clear(); self.live_fault = None; self.backend = None
+        self.live_blocks.clear(); self.live_fault = None
         self.revision += 1
 
     @staticmethod
@@ -281,10 +255,6 @@ class PluginHost:
 
     def close(self):
         self.stop()
-        if self.setup:
-            try: self.setup['proc'].kill()
-            except Exception: pass
-            self.setup = None
 
     # -- what Sir does ----------------------------------------------------------------------------
     def _state_file(self, path):
@@ -297,13 +267,13 @@ class PluginHost:
         if self.busy: raise ValueError('Wait until the plugin is done')
         if self.editor: raise ValueError('Close the plugin window first')
         f = self._state_file(path)
-        name = plugin['name']; backend = 'juce' if plugin.get('windows') else 'pedalboard'
+        name = plugin['name']
         self.stop()                                    # one plugin at a time: a fresh helper for each
-        self.error = None; self.busy = 'loading'; self.load_deadline = time.monotonic()+LOAD_TIMEOUT; self.backend = backend
+        self.error = None; self.busy = 'loading'; self.load_deadline = time.monotonic()+LOAD_TIMEOUT
         try:
-            self._send('load', dict(path=path, name=name, track=track), backend=backend, path=path, rate=self.rate, state_file=str(f) if f else None)
+            self._send('load', dict(path=path, name=name, track=track), path=path, rate=self.rate, state_file=str(f) if f else None)
         except Exception:
-            self.busy = None; self.load_deadline = None; self.backend = None
+            self.busy = None; self.load_deadline = None
             raise
 
     def set_param(self, index, raw):
@@ -312,9 +282,8 @@ class PluginHost:
         self._send('set', None, index=index, raw=float(raw))
 
     def request_params(self, offset=0, query=None):
-        """Fetch one bounded JUCE parameter page; native Pedalboard params are already local."""
+        """Fetch one bounded page of the plugin's parameters (a plugin can have thousands)."""
         if not self.loaded: raise ValueError('Load a plugin first')
-        if self.backend != 'juce': return
         if type(offset) is not int or offset < 0: raise ValueError('Invalid parameter page')
         if query is not None and not isinstance(query, str): raise ValueError('Invalid parameter search')
         self._send('params', dict(path=self.loaded['path']), offset=offset, query=(query or '')[:80])
@@ -322,7 +291,7 @@ class PluginHost:
     def step_program(self, delta):
         """The plugin's own presets (its VST3 program list): one back or on, wrapping round."""
         if not self.loaded: raise ValueError('Load a plugin first')
-        if self.backend != 'juce' or (self.loaded.get('programs') or 0) < 2: raise ValueError('This plugin has no preset list')
+        if (self.loaded.get('programs') or 0) < 2: raise ValueError('This plugin has no preset list')
         if delta not in (-1, 1): raise ValueError('Invalid preset step')
         self._send('program', dict(path=self.loaded['path']), index=int(self.loaded.get('program') or 0) + delta)
 
@@ -416,7 +385,7 @@ class PluginHost:
     def front_editor(self):
         """Bring the plugin's window above Decksynth (it opens behind a full-screen app); opens it when it is closed."""
         if not self.editor: return self.open_editor()
-        if self.backend != 'juce' or self.proc is None: return
+        if self.proc is None: return
         try: self.proc.stdin.write(json.dumps(dict(id=0, cmd='editor_front')) + '\n'); self.proc.stdin.flush()
         except (OSError, ValueError): pass
 
@@ -458,22 +427,6 @@ class PluginHost:
             res = self._listen[1]; self._listen = None
             if 'sample' in res: out.append(dict(listen=res['sample']))
             else: out.append(dict(error='Could not play the take: ' + res.get('error', '?')))
-        if self.setup:
-            q = self.setup['lines']
-            while True:
-                try: line = q.get_nowait()
-                except queue.Empty: break
-                if line is None:
-                    code = self.setup['proc'].wait(); self.setup = None; self.revision += 1
-                    if code == 0 and self.installed():
-                        self.ready = None; out.append(dict(message='Plugin hosting is set up'))
-                    elif not self.error: self.error = 'Set up did not finish'
-                    if self.error: out.append(dict(error='Plugin set up: ' + self.error))
-                    break
-                try: msg = json.loads(line)
-                except ValueError: continue
-                if 'progress' in msg: self.setup['progress'] = float(msg['progress'])
-                if msg.get('error'): self.error = str(msg['error'])[:300]
         if self.busy=='loading' and self.load_deadline is not None and time.monotonic()>=self.load_deadline:
             self.stop(); self.load_deadline=None
             self.error='Plugin load timed out after %d seconds; this VST is not responding' % LOAD_TIMEOUT
@@ -487,7 +440,7 @@ class PluginHost:
                 name = self.loaded['name'] if self.loaded else None
                 waiting = [c for c, _ in self.pending.values()]
                 self._drop(self.proc)
-                self.proc = None; self.pending.clear(); self.loaded = None; self.busy = None; self.editor = False; self.backend = None; self.revision += 1
+                self.proc = None; self.pending.clear(); self.loaded = None; self.busy = None; self.editor = False; self.revision += 1
                 if crashed:
                     why = friendly('', list(self.log), name)
                     self.error = why or ('The plugin stopped (it may have crashed). Decksynth is fine: load it again.')
@@ -499,8 +452,7 @@ class PluginHost:
             rid = msg.get('id')
             if rid == 0:                                   # the hello
                 self.ready = bool(msg.get('ready'))
-                if self.backend == 'juce': self.native_version = msg.get('version')
-                else: self.version = msg.get('version')
+                self.native_version = msg.get('version')
                 self.revision += 1
                 if not self.ready: self.error = str(msg.get('error', 'Plugin hosting is not set up'))[:300]; out.append(dict(error=self.error))
                 continue
@@ -516,7 +468,7 @@ class PluginHost:
                     continue
                 self.live_sounding = set()
                 self.loaded = dict(path=ctx['path'], name=msg.get('name') or ctx['name'], vendor=msg.get('vendor', ''),
-                                   kind=msg.get('kind', 'effect'), paged=self.backend == 'juce', track=ctx.get('track'),
+                                   kind=msg.get('kind', 'effect'), paged=True, track=ctx.get('track'),
                                    auto_live=ctx.get('track') is not None)
                 self._programs(msg)
                 out.append(self._parameter_event(ctx['path'], msg))

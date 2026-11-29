@@ -84,6 +84,7 @@ private:
     std::unique_ptr<PluginWindow> editorWindow;
     double sampleRate = 48000.0;
     bool instrument = false;
+    juce::String loadedPath;
     int liveFd = -1, editorRequest = 0;
     std::atomic<bool> running { true }, liveRunning { false };
     std::thread inputThread, liveThread;
@@ -130,6 +131,7 @@ private:
             else if (request.command == "editor_close") closeEditor();
             else if (request.command == "editor_front") frontEditor (request.id);
             else if (request.command == "program") setProgram (request);
+            else if (request.command == "state") saveState (request);
             else sendError (request.id, "Unknown plugin command");
         } catch (const std::exception& error) { sendError (request.id, error.what()); }
     }
@@ -148,12 +150,14 @@ private:
         if (found.isEmpty()) throw std::runtime_error ("VST3 scan found no plugin");
         juce::String error; instance = formats.createPluginInstance (*found[0], sampleRate, kBlockSize, error);
         if (instance == nullptr) throw std::runtime_error (error.isNotEmpty() ? error.toStdString() : "VST3 could not be opened");
-        instance->setPlayConfigDetails (0, 2, sampleRate, kBlockSize); instance->prepareToPlay (sampleRate, kBlockSize);
+        instrument = found[0]->isInstrument; loadedPath = path;
+        instance->setPlayConfigDetails (instrument ? 0 : 2, 2, sampleRate, kBlockSize);
+        restoreState (body->getProperty ("state_file").toString());
+        instance->prepareToPlay (sampleRate, kBlockSize);
         auto reply = message (request.id); auto* object = reply.getDynamicObject();
         object->setProperty ("ok", true); object->setProperty ("name", instance->getName());
         object->setProperty ("vendor", found[0]->manufacturerName);
         object->setProperty ("kind", found[0]->isInstrument ? "instrument" : "effect");
-        instrument = found[0]->isInstrument;
         appendParameters (*object, request.body); send (reply);
     }
     bool includeParameter (const juce::AudioProcessorParameter& parameter) const {
@@ -207,14 +211,15 @@ private:
     }
     void render (const Request& request) {
         auto& processor = needInstance();
-        if (! instrument) throw std::runtime_error ("Offline takes for Windows effects are not available yet");
         const auto* body = request.body.getDynamicObject();
         const auto path = body->getProperty ("path").toString();
-        const auto hold = static_cast<double> (body->getProperty ("hold"));
         const auto rate = static_cast<double> (body->getProperty ("rate"));
+        if (! path.endsWithIgnoreCase (".wav") || rate < 8000. || rate > 192000.) throw std::runtime_error ("Invalid take");
+        if (rate != sampleRate) prepare (processor, rate);
+        if (! instrument) { renderEffect (request.id, processor, path, body->getProperty ("source").toString(), rate); return; }
+        const auto hold = static_cast<double> (body->getProperty ("hold"));
         const auto* notes = body->getProperty ("notes").getArray();
-        if (! path.endsWithIgnoreCase (".wav") || notes == nullptr || notes->isEmpty() || hold < .02 || hold > 60. || rate < 8000. || rate > 192000.)
-            throw std::runtime_error ("Invalid instrument take");
+        if (notes == nullptr || notes->isEmpty() || hold < .02 || hold > 60.) throw std::runtime_error ("Invalid instrument take");
         std::vector<std::pair<int, int>> played;
         for (const auto& item : *notes) {
             const auto* note = item.getDynamicObject(); if (note == nullptr) throw std::runtime_error ("Invalid note");
@@ -223,7 +228,6 @@ private:
             if (pitch < 0 || pitch > 127 || velocity < 1 || velocity > 127) throw std::runtime_error ("Invalid note");
             played.emplace_back (pitch, velocity);
         }
-        if (rate != sampleRate) { processor.releaseResources(); sampleRate = rate; processor.setPlayConfigDetails (0, 2, rate, kBlockSize); processor.prepareToPlay (rate, kBlockSize); }
         processor.reset();
         const auto holdFrames = static_cast<int> (std::round (hold * rate));
         const auto capacity = holdFrames + static_cast<int> (std::round (kMaxTailSeconds * rate));
@@ -244,13 +248,98 @@ private:
             framesWritten = start + frames;
             if (start >= holdFrames && start > lastLoud + static_cast<int> (rate * .05)) { framesWritten = juce::jmax (holdFrames, lastLoud + static_cast<int> (rate * .05)); break; }
         }
-        if (peak <= kSilence) throw std::runtime_error ("The plugin made no sound (is it missing a preset?)");
-        auto stream = juce::File (path).createOutputStream(); if (stream == nullptr) throw std::runtime_error ("Could not create the take WAV");
-        juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.release(), rate, 2, 24, {}, 0));
-        if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (result, 0, framesWritten)) throw std::runtime_error ("Could not write the take WAV");
-        auto reply = message (request.id); reply.getDynamicObject()->setProperty ("ok", true); reply.getDynamicObject()->setProperty ("path", path);
-        reply.getDynamicObject()->setProperty ("seconds", static_cast<double> (framesWritten) / rate); reply.getDynamicObject()->setProperty ("peak", peak); reply.getDynamicObject()->setProperty ("clipped", peak >= 1.0f); send (reply);
+        if (peak <= kSilence) throw std::runtime_error ("The plugin made no sound (is it an instrument that needs a preset?)");
+        finishTake (request.id, path, result, 0, framesWritten, rate, peak);
+    }
+    // Moves the plugin to a new sample rate (and, for an effect, gives it the stereo input a sample plays through).
+    void prepare (juce::AudioProcessor& processor, double rate) {
+        processor.releaseResources(); sampleRate = rate;
+        processor.setPlayConfigDetails (instrument ? 0 : 2, 2, rate, kBlockSize); processor.prepareToPlay (rate, kBlockSize);
+    }
+    // A WAV (mono or stereo) played through an effect, then its tail until it is quiet (a 50 ms ring-out is kept).
+    void renderEffect (int id, juce::AudioProcessor& processor, const juce::String& path, const juce::String& source, double rate) {
+        const juce::File file (source);
+        if (source.isEmpty() || ! file.existsAsFile()) throw std::runtime_error ("This effect needs a sample to play through it");
+        juce::AudioFormatManager readers; readers.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (readers.createReaderFor (file));
+        if (reader == nullptr || reader->numChannels < 1 || reader->numChannels > 2) throw std::runtime_error ("Only mono or stereo WAVs can go through an effect");
+        if (reader->lengthInSamples < 1) throw std::runtime_error ("The sample is empty");
+        if (reader->lengthInSamples > static_cast<juce::int64> (reader->sampleRate * 600.0)) throw std::runtime_error ("The sample is too long for an effect take (10 min at most)");
+        const auto sourceFrames = static_cast<int> (reader->lengthInSamples);
+        juce::AudioBuffer<float> dry (2, sourceFrames); dry.clear();
+        reader->read (&dry, 0, sourceFrames, 0, true, true);
+        if (reader->numChannels == 1) dry.copyFrom (1, 0, dry, 0, 0, sourceFrames);
+        int bodyFrames = sourceFrames;
+        if (std::abs (reader->sampleRate - rate) > 0.5) {
+            bodyFrames = juce::jmax (1, static_cast<int> (std::llround (sourceFrames * rate / reader->sampleRate)));
+            juce::AudioBuffer<float> resampled (2, bodyFrames);
+            for (int channel = 0; channel < 2; ++channel) {
+                const auto* in = dry.getReadPointer (channel); auto* out = resampled.getWritePointer (channel);
+                for (int i = 0; i < bodyFrames; ++i) {
+                    const auto position = bodyFrames > 1 ? i * static_cast<double> (sourceFrames - 1) / (bodyFrames - 1) : 0.0;
+                    const auto first = static_cast<int> (position), second = juce::jmin (first + 1, sourceFrames - 1);
+                    const auto fraction = static_cast<float> (position - first);
+                    out[i] = in[first] + (in[second] - in[first]) * fraction;
+                }
+            }
+            dry = std::move (resampled);
+        }
+        const auto total = bodyFrames + static_cast<int> (std::round (kMaxTailSeconds * rate));
+        juce::AudioBuffer<float> result (2, total); result.clear();
+        for (int channel = 0; channel < 2; ++channel) result.copyFrom (channel, 0, dry, channel, 0, bodyFrames);
+        processor.reset();
+        for (int start = 0; start < total; start += kBlockSize) {
+            const auto frames = juce::jmin (kBlockSize, total - start);
+            juce::AudioBuffer<float> block (result.getArrayOfWritePointers(), 2, start, frames); juce::MidiBuffer midi;
+            const juce::ScopedLock lock (processor.getCallbackLock()); processor.processBlock (block, midi);
+        }
+        const auto latency = processor.getLatencySamples();
+        const auto offset = latency > 0 && latency < total ? latency : 0;
+        int lastLoud = -1; float peak = 0.0f;
+        for (int frame = offset; frame < total; ++frame) {
+            const auto level = juce::jmax (std::abs (result.getSample (0, frame)), std::abs (result.getSample (1, frame)));
+            peak = juce::jmax (peak, level); if (level > kSilence) lastLoud = frame - offset;
+        }
+        if (lastLoud < 0) throw std::runtime_error ("The plugin made no sound");
+        const auto end = juce::jmin (total - offset, juce::jmax (bodyFrames, lastLoud + static_cast<int> (rate * .05)));
+        finishTake (id, path, result, offset, end, rate, peak);
+    }
+    void finishTake (int id, const juce::String& path, const juce::AudioBuffer<float>& result, int startSample, int frames, double rate, float peak) {
+        const juce::File target (path), partial (path + ".part");
+        {
+            auto stream = partial.createOutputStream(); if (stream == nullptr) throw std::runtime_error ("Could not create the take WAV");
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), rate, 2, 24, {}, 0));
+            if (writer == nullptr) throw std::runtime_error ("Could not write the take WAV");
+            stream.release();
+            if (! writer->writeFromAudioSampleBuffer (result, startSample, frames)) throw std::runtime_error ("Could not write the take WAV");
+        }
+        // Written to a .part file first so a half take never shows in the library.
+        if (! partial.moveFileTo (target)) throw std::runtime_error ("Could not save the take WAV");
+        auto reply = message (id); auto* object = reply.getDynamicObject();
+        object->setProperty ("ok", true); object->setProperty ("path", path);
+        object->setProperty ("seconds", static_cast<double> (frames) / rate); object->setProperty ("peak", peak); object->setProperty ("clipped", peak >= 1.0f); send (reply);
+    }
+    // The plugin's own settings, kept between loads: {path, state: base64 of its state} (the same file Decksynth always wrote).
+    void restoreState (const juce::String& stateFile) {
+        const juce::File file (stateFile); if (stateFile.isEmpty() || ! file.existsAsFile()) return;
+        const auto saved = juce::JSON::parse (file); const auto* object = saved.getDynamicObject(); if (object == nullptr) return;
+        juce::MemoryBlock state;
+        if (state.fromBase64Encoding (object->getProperty ("state").toString()) && state.getSize() > 0)
+            instance->setStateInformation (state.getData(), static_cast<int> (state.getSize()));   // an old or foreign state is ignored by the plugin
+    }
+    void saveState (const Request& request) {
+        auto& processor = needInstance();
+        const auto stateFile = request.body.getDynamicObject()->getProperty ("state_file").toString();
+        auto reply = message (request.id); auto* answer = reply.getDynamicObject(); answer->setProperty ("ok", true);
+        if (stateFile.isEmpty()) { answer->setProperty ("saved", false); send (reply); return; }
+        juce::MemoryBlock state; processor.getStateInformation (state);
+        auto saved = juce::var (new juce::DynamicObject());
+        saved.getDynamicObject()->setProperty ("path", loadedPath); saved.getDynamicObject()->setProperty ("state", state.toBase64Encoding());
+        const juce::File file (stateFile), partial (stateFile + ".part");
+        file.getParentDirectory().createDirectory();
+        const auto written = partial.replaceWithText (juce::JSON::toString (saved, true)) && partial.moveFileTo (file);
+        answer->setProperty ("saved", written); send (reply);
     }
     void enableLive (const Request& request) {
         needInstance(); if (liveFd < 0) throw std::runtime_error ("Live audio transport is unavailable");

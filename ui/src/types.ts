@@ -194,7 +194,7 @@ export type PluginTake={mode:'loop'|'play'|'note';state:'armed'|'recording'|'don
 export type PluginTrackStatus={out:[number,number][];quick:([number,string]|null)[]|null;take:PluginTake|null;
   learning:[number,number]|null;saving:boolean};
 export type PluginParam={i:number;name:string;raw:number;text:string;label:string;kind:'value'|'options'|'switch';options?:string[]};
-export type PluginStatus={setup:'missing'|'installing'|'ready';progress:number|null;version:string|null;
+export type PluginStatus={setup:'missing'|'ready';
   native_ready?:boolean;native_version?:string|null;
   plugins:{path:string;name:string;windows:boolean}[];vst2:number;scanning:boolean;scanned:boolean;
   loaded:{path:string;name:string;vendor:string;kind:'instrument'|'effect';paged?:boolean;editor:boolean;live:boolean;live_fault:string|null;track?:number|null;programs?:number;program?:number;program_name?:string}|null;

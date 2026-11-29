@@ -229,9 +229,9 @@ export function Settings({settings,onSettings,trackName,onCleanup,midiName,bridg
     /* Plugins */
     if(command){
       const ready=plugins?.setup==='ready';
-      add({sec:'plugins',title:'Plugin hosting',kw:'vst vst3 plugin host set up install pedalboard',
+      add({sec:'plugins',title:'Plugin hosting',kw:'vst vst3 plugin host helper juce',
         hint:ready?'VST3 plugins run in a helper of their own: one that hangs or crashes never stops Decksynth.'
-          :'Hosts Linux VST3 plugins in a helper of their own, so a plugin can never stop the sound. Set up downloads pedalboard and numpy (about 21 MB, from PyPI) into Decksynth\'s data folder.',
+          :'Hosts VST3 plugins, Linux and Windows (through yabridge), in a helper of their own, so a plugin can never stop the sound. The helper is built with tools/build-vst3-host.sh.',
         control:<PluginSetup status={plugins} send={command}/>});
       if(plugins&&ready){
         add({sec:'plugins',group:'Plugins',title:'Plugins found',wide:true,kw:'vst vst3 yabridge windows load list',hint:'Add a Plugin track (Sound page, Plugin) to play one: its page has the window, the quick knobs and Resample.',control:<PluginList status={plugins}/>});
